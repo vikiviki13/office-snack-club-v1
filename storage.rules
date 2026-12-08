@@ -1,0 +1,10 @@
+rules_version = '2';
+// All files (dish photos, payment proofs, receipts, QR images) are private.
+// They are written by the server (Admin SDK, which bypasses rules) and shown through short-lived signed URLs.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

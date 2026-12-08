@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // SECURITY MODEL
+    // Every write (and almost every read) goes through the Next.js server with the Admin SDK, which bypasses these rules and
+    // enforces roles in code (src/lib/db/ops.ts). So these rules grant NO client writes at all, and only the narrow reads that
+    // power live updates. Anything not listed below is denied by default: users, memberships, invitations, payment settings,
+    // webhook events, txn_locks, expenses, activity logs, counters...
+
+    function signedIn() { return request.auth != null; }
+    function membershipPath(orgId) { return /databases/$(database)/documents/memberships/$(orgId + '_' + request.auth.uid); }
+    function isMember(orgId) { return signedIn() && exists(membershipPath(orgId)); }
+    function isManager(orgId) { return isMember(orgId) && get(membershipPath(orgId)).data.role in ['admin', 'organizer']; }
+
+    // In-app notifications: each person can listen to their own only.
+    match /notifications/{id} {
+      allow read: if signedIn() && resource.data.user_id == request.auth.uid;
+    }
+
+    // Payments: the payer, or an organizer/admin of that organization. Never writable from clients.
+    match /payments/{id} {
+      allow read: if signedIn() && (resource.data.user_id == request.auth.uid || isManager(resource.data.org_id));
+    }
+
+    // Participants: the person themselves, or managers of the organization.
+    match /participants/{id} {
+      allow read: if signedIn() && (resource.data.user_id == request.auth.uid || isManager(resource.data.org_id));
+    }
+
+    // Events: managers see everything; other members see non-draft events of their own organization.
+    match /events/{id} {
+      allow read: if isManager(resource.data.org_id) || (isMember(resource.data.org_id) && resource.data.status != 'draft');
+    }
+  }
+}

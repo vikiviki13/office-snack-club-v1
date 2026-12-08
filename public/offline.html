@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#059669">
+<title>Offline · Office Snack Club</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; font-family: Inter, system-ui, sans-serif; background: #F8FAFC; color: #0F172A; text-align: center; }
+  @media (prefers-color-scheme: dark) { body { background: #080d19; color: #f1f5f9; } .card { background: #0f172a; border-color: #334155; } }
+  .card { max-width: 360px; background: #fff; border: 1px solid #E2E8F0; border-radius: 18px; padding: 28px; }
+  h1 { font-size: 22px; margin: 12px 0 8px; }
+  p { margin: 0 0 16px; color: #64748b; line-height: 1.5; font-size: 15px; }
+  button { min-height: 44px; border: 0; border-radius: 12px; background: #059669; color: #fff; font-weight: 600; font-size: 15px; padding: 0 20px; cursor: pointer; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div style="font-size:40px" aria-hidden="true">🥘</div>
+  <h1>You’re offline</h1>
+  <p>Snack Club needs a connection to show events and confirm payments. Nothing you do offline is saved or sent, and no payment is marked as paid.</p>
+  <button onclick="location.reload()">Try again</button>
+</main>
+</body>
+</html>

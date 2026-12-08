@@ -1,0 +1,4 @@
+{
+  "framework": "nextjs",
+  "crons": [{ "path": "/api/cron/deadline-reminders", "schedule": "30 10 * * *" }]
+}
