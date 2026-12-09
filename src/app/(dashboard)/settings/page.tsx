@@ -8,25 +8,17 @@ import { InstallApp } from "@/components/shared/pwa";
 import { PaymentSettingsForm } from "@/features/payments/settings-form";
 import { getProvider } from "@/lib/payments/provider";
 import { isWhatsAppCloudConfigured } from "@/lib/whatsapp/cloud";
-import { OrganizationTimezoneForm } from "@/features/organizations/settings-form";
-import { can } from "@/lib/permissions";
 
 export const metadata: Metadata = { title: "Settings" };
 
 export default async function SettingsPage() {
-  const { active, profile } = await requireManager();
+  const { active } = await requireManager();
   const settings = await getPaymentSettings(active.org_id);
   const provider = getProvider();
   return (
     <>
       <PageHeader title="Settings" description={active.organizations.name} />
       <div className="flex flex-col gap-5">
-        <Card>
-          <CardHeader><CardTitle>Organization</CardTitle><CardDescription>{active.organizations.slug} · dates and event times follow this timezone.</CardDescription></CardHeader>
-          <CardContent>
-            {can(active.role, "org.settings", profile.is_super_admin) ? <OrganizationTimezoneForm timezone={active.organizations.timezone || "Asia/Kolkata"} /> : <p className="text-sm">Timezone: <span className="font-semibold">{active.organizations.timezone || "Asia/Kolkata"}</span>. Ask an administrator to change it.</p>}
-          </CardContent>
-        </Card>
         <Card>
           <CardHeader><CardTitle>Payments</CardTitle><CardDescription>Where contributions go. Members see the payee name and UPI ID on their payment page.</CardDescription></CardHeader>
           <CardContent><PaymentSettingsForm settings={settings} /></CardContent>

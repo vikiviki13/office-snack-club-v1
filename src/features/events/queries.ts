@@ -7,15 +7,15 @@ import type { SnackEvent } from "@/types";
 
 /** Loads an event only if the signed-in user may see it (member of its organization; drafts for managers only). */
 export const getEvent = cache(async (id: string): Promise<SnackEvent> => {
-  const { user, active } = await requireOrgContext();
+  const { user } = await requireOrgContext();
   const ev = await getEventFor(user.id, id);
-  if (!ev || ev.org_id !== active.org_id) notFound();
+  if (!ev) notFound();
   return ev;
 });
 
 export async function getEventSummary(event: SnackEvent) {
   const rows = await listParticipantRows(event.id);
-  return { rows, summary: summarize(rows, Number(event.contribution_amount), event.complimentary_portions, event.currency) };
+  return { rows, summary: summarize(rows, Number(event.contribution_amount), event.complimentary_portions) };
 }
 
 export const getExpenses = listExp;

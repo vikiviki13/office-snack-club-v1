@@ -1,4 +1,4 @@
-import { formatCurrencyTotals, formatMoney, formatTime } from "@/lib/utils/format";
+import { formatMoney, formatTime } from "@/lib/utils/format";
 
 /** wa.me click-to-chat link. This only opens WhatsApp with the text prefilled — the user still taps Send. */
 export function waLink(text: string, phone?: string | null): string {
@@ -67,7 +67,6 @@ export function cancellationMessage(e: EventLike): string {
   return `⚠️ ${e.dish_name} snack event is cancelled. If you already paid, the organizer will arrange your refund.`;
 }
 
-export function summaryMessage(e: EventLike, paid: number, joined: number, collected: number | Record<string, number>): string {
-  const amount = typeof collected === "number" ? formatMoney(collected, e.currency) : formatCurrencyTotals(collected);
-  return `🥘 ${e.dish_name} — summary\nJoined: ${joined}\nConfirmed payments: ${paid}\nCollected: ${amount}\nDish is yours. ❤️`;
+export function summaryMessage(e: EventLike, paid: number, joined: number, collected: number): string {
+  return `🥘 ${e.dish_name} — summary\nJoined: ${joined}\nConfirmed payments: ${paid}\nCollected: ${formatMoney(collected, e.currency)}\nDish is yours. ❤️`;
 }

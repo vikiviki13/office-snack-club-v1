@@ -6,14 +6,9 @@ import { EventStatusBadge, PaymentStatusBadge, DemoBadge } from "@/components/sh
 import { BarCard, LineCard } from "@/components/shared/charts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
-import { countMembers, listEvents, listMonthlyExpenses, listMyPayments, listPendingPayments, listPrepTasks, listRecentActivity, listRecentExpenses, listRecentPayments, loadOrgStats } from "@/lib/db/queries";
+import { countMembers, listEvents, listMonthlyExpenses, listMyPayments, listRecentActivity, listRecentPayments, loadOrgStats } from "@/lib/db/queries";
 import { formatDate, formatMoney, formatTime, timeAgo } from "@/lib/utils/format";
 import type { SnackEvent } from "@/types";
-import type { EventStatus } from "@/types";
-import { classifyEventDate } from "@/lib/utils/org-date";
-import { sumByCurrency } from "@/lib/stats";
-import { CurrencyAmounts } from "@/components/shared/currency-amounts";
-import { ArrowRight, ReceiptText } from "lucide-react";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -25,33 +20,23 @@ export default async function DashboardPage() {
 async function ManagerDashboard() {
   const { active, profile } = await requireOrgContext();
   const tz = active.organizations.timezone;
-  const now = new Date();
-  const [stats, memberCount, recent, activity, exps, pendingApprovals, recentExpenses, upcomingEvents, allEvents] = await Promise.all([
-    loadOrgStats(active.org_id, 60), countMembers(active.org_id), listRecentPayments(active.org_id, 6), listRecentActivity(active.org_id, 8), listMonthlyExpenses(active.org_id),
-    listPendingPayments(active.org_id, 5), listRecentExpenses(active.org_id, 5), listEvents(active.org_id, true, "upcoming", now, tz), listEvents(active.org_id, true, "all", now, tz),
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
+  const [stats, memberCount, recent, activity, exps] = await Promise.all([
+    loadOrgStats(active.org_id, 12), countMembers(active.org_id), listRecentPayments(active.org_id, 6), listRecentActivity(active.org_id, 8), listMonthlyExpenses(active.org_id),
   ]);
 
   const live = stats.filter((s) => !["cancelled"].includes(s.event.status));
-  const todays = live.filter((s) => classifyEventDate(s.event.event_date, now, tz) === "today");
-  const outstandingByCurrency = sumByCurrency(live
-    .filter((s) => ["open_for_joining", "collection_closing"].includes(s.event.status))
-    .map((s) => ({ amount: Math.max(0, s.joined * Number(s.event.contribution_amount) - (s.collectedByCurrency[s.event.currency] ?? 0)), currency: s.event.currency })));
-  const needsLifecycleAction = [
-    ...allEvents.filter((event) => event.status === "draft").map((event) => ({ event })),
-    ...live.filter((s) => ["open_for_joining", "collection_closing", "collection_closed", "preparation_started", "snacks_ready"].includes(s.event.status)),
-  ].slice(0, 5);
-  const prepProgress = await Promise.all(live.filter((s) => ["collection_closed", "preparation_started", "snacks_ready"].includes(s.event.status)).slice(0, 3).map(async (s) => {
-    const tasks = await listPrepTasks(s.event.id);
-    return { ...s, tasks, done: tasks.filter((task) => task.is_done).length };
-  }));
+  const todays = live.filter((s) => s.event.event_date === today);
+  const upcoming = live.filter((s) => s.event.event_date > today);
+  const totalParticipants = live.reduce((s, r) => s + r.joined, 0);
+  const confirmed = live.reduce((s, r) => s + r.paid, 0);
+  const pending = live.reduce((s, r) => s + Math.max(0, r.joined - r.paid), 0);
+  const collection = live.reduce((s, r) => s + r.collected, 0);
   const chron = [...live].reverse();
   const shortName = (e: SnackEvent) => `${e.dish_name.slice(0, 10)} ${e.event_date.slice(5)}`;
-  const monthlyByCurrency = new Map<string, Map<string, number>>();
-  for (const x of exps) {
-    const byMonth = monthlyByCurrency.get(x.currency) ?? new Map<string, number>();
-    byMonth.set(x.purchase_date.slice(0, 7), (byMonth.get(x.purchase_date.slice(0, 7)) ?? 0) + Number(x.amount));
-    monthlyByCurrency.set(x.currency, byMonth);
-  }
+  const monthly = new Map<string, number>();
+  for (const x of exps) monthly.set(x.purchase_date.slice(0, 7), (monthly.get(x.purchase_date.slice(0, 7)) ?? 0) + Number(x.amount));
+  const monthData = [...monthly.entries()].sort().slice(-6).map(([k, v]) => ({ name: k, value: Math.round(v) }));
   const anyDemo = live.some((s) => s.event.is_demo);
 
   return (
@@ -61,64 +46,13 @@ async function ManagerDashboard() {
 
       <section aria-label="Key numbers" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Today’s events" value={todays.length} />
-        <Stat label="Upcoming events" value={upcomingEvents.length} />
+        <Stat label="Upcoming" value={upcoming.length} />
         <Stat label="Members" value={memberCount} />
-        <Stat label="Approvals to review" value={pendingApprovals.count} tone={pendingApprovals.count ? "warning" : "success"} />
-        <Stat label="Outstanding · open events" value={<CurrencyAmounts totals={outstandingByCurrency} />} hint="Expected contributions less confirmed payments" />
-      </section>
-
-      <section className="mt-6 grid gap-4 lg:grid-cols-2" aria-label="Priority actions">
-        <Card>
-          <CardHeader><div className="flex items-center justify-between gap-3"><CardTitle>Payment approvals</CardTitle><span className="rounded-full bg-warning-soft px-2.5 py-1 text-xs font-bold">{pendingApprovals.count} to review</span></div></CardHeader>
-          <CardContent>
-            {pendingApprovals.rows.length === 0 ? <p className="text-sm text-muted-foreground">No payments are waiting for review.</p> : <ul className="divide-y divide-border">
-              {pendingApprovals.rows.map((payment) => <li key={payment.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                <div className="min-w-0"><p className="truncate text-sm font-semibold">{payment.payer} · {formatMoney(payment.amount, payment.currency)}</p><p className="truncate text-xs text-muted-foreground">{payment.event?.dish_name ?? "Event"} · submitted {payment.submitted_at ? timeAgo(payment.submitted_at) : "recently"}</p></div>
-                <Link href={`/events/${payment.event_id}/payments`} className={buttonVariants({ variant: "outline", size: "sm" })}>Review <ArrowRight /></Link>
-              </li>)}
-            </ul>}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader><CardTitle>Events needing a next step</CardTitle></CardHeader>
-          <CardContent>
-            {needsLifecycleAction.length === 0 ? <p className="text-sm text-muted-foreground">No event actions are waiting. Create or schedule the next snack event.</p> : <ul className="divide-y divide-border">
-              {needsLifecycleAction.map((item) => {
-                const event = item.event;
-                const nextAction: Partial<Record<EventStatus, string>> = { draft: "Publish event", open_for_joining: "Review collection", collection_closing: "Close collection", collection_closed: "Start preparation", preparation_started: "Update preparation", snacks_ready: "Complete distribution" };
-                const next = nextAction[event.status] ?? "Open event";
-                return <li key={event.id}><Link href={`/events/${event.id}`} className="flex min-h-12 items-center justify-between gap-3 py-2 text-sm hover:text-primary">
-                  <span className="min-w-0"><span className="block truncate font-semibold">{event.dish_name}</span><span className="text-xs capitalize text-muted-foreground">{event.status.replaceAll("_", " ")}</span></span><span className="shrink-0 font-semibold">{next} <ArrowRight className="inline size-4" aria-hidden /></span>
-                </Link></li>;
-              })}
-            </ul>}
-          </CardContent>
-        </Card>
-      </section>
-
-      <section className="mt-6 grid gap-4 lg:grid-cols-2" aria-label="Upcoming and preparation">
-        <Card>
-          <CardHeader><div className="flex items-center justify-between gap-3"><CardTitle>Upcoming events</CardTitle><Link href="/events" className="text-sm font-semibold text-primary">All events</Link></div></CardHeader>
-          <CardContent>
-            {upcomingEvents.length === 0 ? <EmptyState title="Nothing scheduled yet" body="Create an event to start planning the next snack break." href="/events/new" cta="Create event" /> : <ul className="divide-y divide-border">
-              {upcomingEvents.slice(0, 4).map((event) => <li key={event.id}><Link href={`/events/${event.id}`} className="flex min-h-14 items-center justify-between gap-3 py-2">
-                <span className="min-w-0"><span className="block truncate text-sm font-semibold">{event.dish_name}</span><span className="text-xs text-muted-foreground">{formatDate(event.event_date, tz)} · serving {formatTime(event.serving_time, tz)}</span></span><EventStatusBadge status={event.status} />
-              </Link></li>)}
-            </ul>}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader><CardTitle>Preparation progress</CardTitle></CardHeader>
-          <CardContent>
-            {prepProgress.length === 0 ? <p className="text-sm text-muted-foreground">Preparation progress appears after collection closes.</p> : <ul className="space-y-4">
-              {prepProgress.map((item) => <li key={item.event.id}>
-                <div className="flex items-center justify-between gap-3"><Link href={`/events/${item.event.id}/preparation`} className="truncate text-sm font-semibold hover:text-primary">{item.event.dish_name}</Link><span className="shrink-0 text-xs text-muted-foreground">{item.done}/{item.tasks.length} tasks</span></div>
-                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={`${item.event.dish_name} preparation`} aria-valuemin={0} aria-valuemax={item.tasks.length || 1} aria-valuenow={item.done}><span className="block h-full rounded-full bg-primary" style={{ width: `${item.tasks.length ? Math.round(item.done / item.tasks.length * 100) : 0}%` }} /></div>
-                <p className="mt-1 text-xs capitalize text-muted-foreground">{item.event.prep_stage.replaceAll("_", " ")}</p>
-              </li>)}
-            </ul>}
-          </CardContent>
-        </Card>
+        <Stat label="Total participants" value={totalParticipants} />
+        <Stat label="Confirmed payments" value={confirmed} tone="success" />
+        <Stat label="Pending payments" value={pending} tone="warning" />
+        <Stat label="Total collection" value={formatMoney(collection)} hint="Verified payments only" />
+        <Stat label="Avg payment success" value={`${live.length ? Math.round(live.reduce((s, r) => s + r.rate, 0) / live.length) : 0}%`} />
       </section>
 
       {todays.length ? (
@@ -129,7 +63,7 @@ async function ManagerDashboard() {
               <Link key={s.event.id} href={`/events/${s.event.id}`}><Card className="p-4 hover:border-primary">
                 <div className="flex items-start justify-between gap-2"><p className="text-lg font-bold">{s.event.dish_name}</p><EventStatusBadge status={s.event.status} /></div>
                 <p className="text-sm text-muted-foreground">Serving {formatTime(s.event.serving_time, tz)} · {s.event.location}</p>
-                <p className="mt-2 text-sm"><strong>{s.joined}</strong> joined · <strong className="text-success">{s.paid}</strong> paid · {formatMoney(s.collected, s.event.currency)}</p>
+                <p className="mt-2 text-sm"><strong>{s.joined}</strong> joined · <strong className="text-success">{s.paid}</strong> paid · {formatMoney(s.collected)}</p>
               </Card></Link>
             ))}
           </div>
@@ -138,17 +72,12 @@ async function ManagerDashboard() {
 
       <section aria-label="Charts" className="mt-6 grid gap-4 md:grid-cols-2">
         <BarCard title="Participation by event" data={chron.map((s) => ({ name: shortName(s.event), value: s.joined }))} />
-        {[...new Set(chron.flatMap((s) => Object.keys(s.collectedByCurrency)))].sort().map((currency) => (
-          <BarCard key={`collection-${currency}`} title={`Collection by event · ${currency}`} currency={currency} data={chron.filter((s) => s.collectedByCurrency[currency] !== undefined).map((s) => ({ name: shortName(s.event), value: s.collectedByCurrency[currency] }))} />
-        ))}
-        {monthlyByCurrency.size === 0 ? <BarCard title="Monthly snack expenses" data={[]} empty="Record expenses to see this chart" /> : null}
-        {[...monthlyByCurrency.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([currency, monthly]) => (
-          <BarCard key={`expenses-${currency}`} title={`Monthly snack expenses · ${currency}`} currency={currency} data={[...monthly.entries()].sort().slice(-6).map(([name, value]) => ({ name, value: Math.round(value) }))} empty="Record expenses to see this chart" />
-        ))}
-        <LineCard title="Payment success rate by event" suffix="%" data={chron.map((s) => ({ name: shortName(s.event), value: s.rate }))} />
+        <BarCard title="Collection by event" prefix="₹" data={chron.map((s) => ({ name: shortName(s.event), value: s.collected }))} />
+        <BarCard title="Monthly snack expenses" prefix="₹" data={monthData} empty="Record expenses to see this chart" />
+        <LineCard title="Payment success rate" suffix="%" data={chron.map((s) => ({ name: shortName(s.event), value: s.rate }))} />
       </section>
 
-      <section className="mt-6 grid gap-4 lg:grid-cols-3">
+      <section className="mt-6 grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader><CardTitle>Recent transactions</CardTitle></CardHeader>
           <CardContent>
@@ -162,16 +91,6 @@ async function ManagerDashboard() {
                 ))}
               </ul>
             )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader><div className="flex items-center gap-2"><ReceiptText className="size-4 text-primary" aria-hidden /><CardTitle>Recent expenses</CardTitle></div></CardHeader>
-          <CardContent>
-            {recentExpenses.length === 0 ? <p className="text-sm text-muted-foreground">No expenses recorded yet.</p> : <ul className="divide-y divide-border">
-              {recentExpenses.map((expense) => <li key={expense.id} className="flex items-start justify-between gap-2 py-2.5 first:pt-0 last:pb-0">
-                <div className="min-w-0"><p className="truncate text-sm font-semibold">{expense.description}</p><p className="truncate text-xs text-muted-foreground">{expense.eventTitle} · {expense.payerName}</p></div><span className="shrink-0 text-sm font-semibold">{formatMoney(expense.amount, expense.currency)}</span>
-              </li>)}
-            </ul>}
           </CardContent>
         </Card>
         <Card>
@@ -208,7 +127,7 @@ async function ManagerDashboard() {
 async function ParticipantDashboard() {
   const { user, active, profile } = await requireOrgContext();
   const tz = active.organizations.timezone;
-  const [all, mine] = await Promise.all([listEvents(active.org_id, false, "all", new Date(), tz), listMyPayments(user.id, active.org_id)]);
+  const [all, mine] = await Promise.all([listEvents(active.org_id, false, "all", ""), listMyPayments(user.id, active.org_id)]);
   const list = all.filter((e) => ["open_for_joining", "collection_closing", "collection_closed", "preparation_started", "snacks_ready"].includes(e.status)).sort((a, b) => a.event_date.localeCompare(b.event_date)).slice(0, 6);
   const payByEvent = new Map(mine.map((p) => [p.event_id, p]));
   return (

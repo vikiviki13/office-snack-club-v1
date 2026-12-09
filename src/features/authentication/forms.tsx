@@ -15,7 +15,6 @@ import { updateProfileAction } from "./actions";
 import type { ActionState } from "@/types";
 
 type Errors = Record<string, string>;
-const PENDING_REGISTRATION_KEY = "osc-pending-registration-profile";
 
 function authMessage(e: unknown): string {
   const code = (e as { code?: string })?.code ?? "";
@@ -36,16 +35,8 @@ function fieldErrors(issues: { path: PropertyKey[]; message: string }[]): Errors
 /** Turns a signed-in Firebase user into the server's httpOnly session cookie, then does a full navigation so the cookie is used. */
 async function startSession(user: User, next: string, extra: { fullName?: string; phone?: string } = {}) {
   const idToken = await user.getIdToken(true);
-  let profile = extra;
-  if (!profile.fullName) {
-    try {
-      const pending = JSON.parse(localStorage.getItem(PENDING_REGISTRATION_KEY) ?? "null") as { email?: string; fullName?: string; phone?: string } | null;
-      if (pending?.email && user.email && pending.email.toLowerCase() === user.email.toLowerCase()) profile = { fullName: pending.fullName, phone: pending.phone };
-    } catch { /* damaged browser state cannot block sign-in */ }
-  }
-  const res = await fetch("/api/auth/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken, ...profile }) });
+  const res = await fetch("/api/auth/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken, ...extra }) });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "session");
-  try { localStorage.removeItem(PENDING_REGISTRATION_KEY); } catch { /* the server profile is already saved */ }
   window.location.assign(safeNext(next));
 }
 
@@ -88,15 +79,11 @@ export function RegisterForm({ next }: { next?: string }) {
     if (!parsed.success) return setErrors(fieldErrors(parsed.error.issues));
     setErrors({}); setError(undefined); setBusy(true);
     try {
-      try { localStorage.setItem(PENDING_REGISTRATION_KEY, JSON.stringify({ email: parsed.data.email, fullName: parsed.data.full_name, phone: parsed.data.phone })); } catch { /* the authenticated session request remains the primary persistence path */ }
       const cred = await createUserWithEmailAndPassword(clientAuth(), parsed.data.email, parsed.data.password);
       await updateProfile(cred.user, { displayName: parsed.data.full_name });
-      await sendEmailVerification(cred.user).catch(() => undefined); // best effort; verification is not required to use the app
+      sendEmailVerification(cred.user).catch(() => undefined); // best effort; verification is not required to use the app
       await startSession(cred.user, next ?? "/dashboard", { fullName: parsed.data.full_name, phone: parsed.data.phone });
     } catch (err) {
-      if ((err as { code?: string })?.code === "auth/email-already-in-use") {
-        try { localStorage.removeItem(PENDING_REGISTRATION_KEY); } catch { /* ignore unavailable browser storage */ }
-      }
       setError(err instanceof Error && !("code" in err) ? err.message : authMessage(err));
       setBusy(false);
     }

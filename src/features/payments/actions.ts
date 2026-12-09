@@ -15,8 +15,7 @@ export async function submitPaymentAction(_prev: ActionState, formData: FormData
   const { user } = await requireContext();
   const parsed = submitPaymentSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { fieldErrors: { txn_ref: parsed.error.issues[0].message } };
-  const limit = await rateLimit(`pay-submit:${user.id}`, 10, 10 * 60_000);
-  if (!limit.ok) return { error: limit.unavailable ? "Payment submission is temporarily unavailable." : `Too many attempts. Wait ${limit.retryAfterSec} seconds.` };
+  if (!rateLimit(`pay-submit:${user.id}`, 10, 10 * 60_000).ok) return { error: "Too many attempts. Wait a few minutes." };
   const pay = await getById<Payment>(C.payments, parsed.data.payment_id);
   if (!pay || pay.user_id !== user.id) return { error: "Payment not found." };
 
@@ -75,12 +74,7 @@ export async function savePaymentSettingsAction(_prev: ActionState, formData: Fo
     if (up.error) return { error: up.error };
     patch.qr_image_path = up.path;
   }
-  try {
-    const ref = db().collection(C.paymentSettings).doc(active.org_id);
-    await ref.set(patch, { merge: true });
-  } catch (e) {
-    return { error: friendlyError(e) };
-  }
+  await db().collection(C.paymentSettings).doc(active.org_id).set(patch, { merge: true });
   revalidatePath("/", "layout");
   return { ok: true, message: "Payment settings saved." };
 }

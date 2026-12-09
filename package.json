@@ -14,7 +14,6 @@
     "icons": "node scripts/generate-icons.mjs",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "seed": "node --env-file=.env.local --import tsx scripts/seed.ts",
-    "migrate:org-admins": "node --env-file=.env.local --import tsx scripts/ensure-org-admins.ts",
     "firebase:rules": "npx --yes firebase-tools deploy --only firestore:rules,firestore:indexes,storage"
   },
   "dependencies": {

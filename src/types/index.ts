@@ -5,7 +5,7 @@ export type EventStatus =
 export type PrepStage =
   | "awaiting_collection_closure" | "ready_to_prepare" | "ingredients_purchased" | "preparation_started"
   | "cooking_completed" | "snacks_ready" | "distribution_completed";
-export type PaymentStatus = "pending" | "processing" | "awaiting_verification" | "paid" | "failed" | "expired" | "cancelled" | "refunded" | "rejected";
+export type PaymentStatus = "pending" | "awaiting_verification" | "paid" | "failed" | "expired" | "refunded" | "rejected";
 
 export interface Profile {
   id: string; full_name: string; email: string; phone: string | null; avatar_url: string | null; is_super_admin: boolean;
@@ -27,13 +27,12 @@ export interface Payment {
   id: string; org_id: string; event_id: string; participant_id: string; user_id: string; amount: number; currency: string; reference: string;
   status: PaymentStatus; upi_txn_ref: string | null; proof_path: string | null; submitted_at: string | null; verified_at: string | null;
   rejection_reason: string | null; is_demo: boolean; created_at: string;
-  provider?: string | null; provider_transaction_id?: string | null; verification_source?: "manual" | "provider" | null;
 }
 export interface PaymentSettings {
   org_id: string; upi_id: string | null; payee_name: string | null; qr_image_path: string | null; instructions: string | null; preferred_method: "manual" | "automated";
 }
 export interface Expense {
-  id: string; event_id: string; category: string; description: string; amount: number; currency?: string; purchase_date: string; paid_by: string | null; notes: string | null;
+  id: string; event_id: string; category: string; description: string; amount: number; purchase_date: string; paid_by: string | null; notes: string | null;
 }
 export interface PrepTask { id: string; event_id: string; kind: "ingredient" | "task"; title: string; quantity: string | null; is_done: boolean; sort_order: number }
 export interface NotificationRow { id: string; type: string; title: string; body: string; link: string | null; read_at: string | null; created_at: string }

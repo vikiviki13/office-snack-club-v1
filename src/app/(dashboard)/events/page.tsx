@@ -15,8 +15,9 @@ export const metadata: Metadata = { title: "Snack events" };
 export default async function EventsPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
   const { view = "upcoming" } = await searchParams;
   const { active, isManager } = await requireOrgContext();
+  const today = new Date().toISOString().slice(0, 10);
+  const events = await listEvents(active.org_id, isManager, (["upcoming", "past", "all"].includes(view) ? view : "upcoming") as "upcoming" | "past" | "all", today);
   const tz = active.organizations.timezone;
-  const events = await listEvents(active.org_id, isManager, (["upcoming", "past", "all"].includes(view) ? view : "upcoming") as "upcoming" | "past" | "all", new Date(), tz);
 
   return (
     <>

@@ -5,18 +5,17 @@ import { listMyPayments } from "@/lib/db/queries";
 import { PageHeader, EmptyState } from "@/components/shared/common";
 import { PaymentStatusBadge, DemoBadge } from "@/components/shared/badges";
 import { Card } from "@/components/ui/card";
-import { formatCurrencyTotals, formatDate, formatMoney } from "@/lib/utils/format";
-import { sumByCurrency } from "@/lib/stats";
+import { formatDate, formatMoney } from "@/lib/utils/format";
 
 export const metadata: Metadata = { title: "My payments" };
 
 export default async function MyPayments() {
   const { user, active } = await requireOrgContext();
   const rows = await listMyPayments(user.id, active.org_id);
-  const paid = sumByCurrency(rows.filter((r) => r.status === "paid").map((r) => ({ amount: Number(r.amount), currency: r.currency })));
+  const paid = rows.filter((r) => r.status === "paid").reduce((s, r) => s + Number(r.amount), 0);
   return (
     <>
-      <PageHeader title="My payments" description={rows.length ? `${formatCurrencyTotals(paid)} confirmed across ${rows.filter((r) => r.status === "paid").length} events.` : "Your participation and payment history."} />
+      <PageHeader title="My payments" description={rows.length ? `${formatMoney(paid)} confirmed across ${rows.filter((r) => r.status === "paid").length} events.` : "Your participation and payment history."} />
       {rows.length === 0 ? <EmptyState title="No payments yet" body="Join a snack event and your payment will show up here." href="/events" cta="Browse events" /> : (
         <ul className="grid gap-3">
           {rows.map((r) => {

@@ -28,7 +28,7 @@ export default async function PublicEventPage({ params, searchParams }: { params
       </div>
     );
   }
-  const photo = await dishPhotoUrl(ev.dish_photo_path, ev.org_id, true);
+  const photo = await dishPhotoUrl(ev.dish_photo_path);
   const open = ev.status === "open_for_joining" && new Date(ev.collection_deadline) > new Date();
   const next = encodeURIComponent(`/e/${token}`);
 

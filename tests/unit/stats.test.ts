@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { financials, mergeCurrencyTotals, sumByCurrency, summarize, type ParticipantRow } from "@/lib/stats";
+import { financials, summarize, type ParticipantRow } from "@/lib/stats";
 
 const row = (id: string, status: "joined" | "cancelled", pay: string | null): ParticipantRow => ({
   id, user_id: id, status, joined_at: "2026-12-04T00:00:00Z", profiles: { full_name: id, email: `${id}@x.test`, phone: null },
-  payment: pay ? { id: `p${id}`, status: pay as never, amount: 30, currency: "INR", reference: `R${id}`, upi_txn_ref: null, proof_path: null, rejection_reason: null, submitted_at: null, is_demo: false } : null,
+  payment: pay ? { id: `p${id}`, status: pay as never, amount: 30, reference: `R${id}`, upi_txn_ref: null, proof_path: null, rejection_reason: null, submitted_at: null, is_demo: false } : null,
 });
 
 describe("event summary (the Onion Bajji example)", () => {
@@ -40,19 +40,5 @@ describe("financials", () => {
     expect(financials(480, 210.5)).toEqual({ collection: 480, expenses: 210.5, balance: 269.5 });
     expect(financials(0.1 + 0.2, 0).collection).toBe(0.3);
     expect(financials(100, 150).balance).toBe(-50);
-  });
-});
-
-describe("currency totals", () => {
-  it("keeps amounts in separate currencies and merges only matching currencies", () => {
-    expect(sumByCurrency([{ amount: 10, currency: "USD" }, { amount: 2.5, currency: "INR" }, { amount: 5, currency: "USD" }])).toEqual({ USD: 15, INR: 2.5 });
-    expect(mergeCurrencyTotals({ USD: 15, INR: 2.5 }, { USD: 1, EUR: 3 })).toEqual({ USD: 16, INR: 2.5, EUR: 3 });
-  });
-
-  it("summarizes payments by their stored currency without converting", () => {
-    const mixed = [{ ...row("usd", "joined", "paid"), payment: { ...row("usd", "joined", "paid").payment!, currency: "USD" } }, { ...row("eur", "joined", "paid"), payment: { ...row("eur", "joined", "paid").payment!, amount: 12, currency: "EUR" } }];
-    const result = summarize(mixed, 30, 0, "INR");
-    expect(result.confirmed).toBe(0);
-    expect(result.confirmedByCurrency).toEqual({ USD: 30, EUR: 12 });
   });
 });

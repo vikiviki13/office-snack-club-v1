@@ -6,7 +6,6 @@ import { EventStatusBadge, DemoBadge } from "@/components/shared/badges";
 import { Card } from "@/components/ui/card";
 import { loadOrgStats } from "@/lib/db/queries";
 import { formatDate, formatMoney } from "@/lib/utils/format";
-import { CurrencyAmounts } from "@/components/shared/currency-amounts";
 
 export const metadata: Metadata = { title: "Reports and history" };
 
@@ -29,9 +28,9 @@ export default async function ReportsPage() {
                   <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
                     <div><dt className="text-xs text-muted-foreground">Joined</dt><dd className="font-semibold">{r.joined}</dd></div>
                     <div><dt className="text-xs text-muted-foreground">Paid</dt><dd className="font-semibold">{r.paid} ({r.rate}%)</dd></div>
-                    <div><dt className="text-xs text-muted-foreground">Collected</dt><dd className="font-semibold"><CurrencyAmounts totals={r.collectedByCurrency} /></dd></div>
-                    <div><dt className="text-xs text-muted-foreground">Expenses</dt><dd className="font-semibold"><CurrencyAmounts totals={r.expensesByCurrency} /></dd></div>
-                    <div><dt className="text-xs text-muted-foreground">Remaining ({r.event.currency})</dt><dd className={r.collected - r.expenses < 0 ? "font-semibold text-danger" : "font-semibold"}>{formatMoney(r.collected - r.expenses, r.event.currency)}</dd></div>
+                    <div><dt className="text-xs text-muted-foreground">Collected</dt><dd className="font-semibold">{formatMoney(r.collected)}</dd></div>
+                    <div><dt className="text-xs text-muted-foreground">Expenses</dt><dd className="font-semibold">{formatMoney(r.expenses)}</dd></div>
+                    <div><dt className="text-xs text-muted-foreground">Remaining</dt><dd className={r.collected - r.expenses < 0 ? "font-semibold text-danger" : "font-semibold"}>{formatMoney(r.collected - r.expenses)}</dd></div>
                   </dl>
                 </Card>
               </Link>

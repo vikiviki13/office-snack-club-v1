@@ -29,7 +29,6 @@ Fill in:
 | *or* `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | the same fields from the JSON (keep `\n` in the key, wrap in double quotes) |
 | `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` locally, your domain in production |
 | `CRON_SECRET` | 16+ random characters (for the reminder cron) |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Create a Redis database in Upstash and copy its REST URL/token. Required for shared rate limiting; protected endpoints fail closed with `503` if it is unavailable. |
 
 Payment-provider and WhatsApp variables are optional.
 
@@ -47,8 +46,6 @@ npm run dev
 ```
 Open http://localhost:3000 → **Get started** → register → create your organization → **Settings → Payments** (UPI ID and payee name) → **Events → New event**.
 
-For an existing Firebase project, run `npm run migrate:org-admins` once after deploying this version. The repair script creates missing organization guard documents and promotes the organization creator (or oldest current member if the creator is no longer a member) only where an organization currently has no admin. Review the summary before running against production.
-
 **Make yourself platform super admin (optional):** Firestore → `users` → your document → set `is_super_admin` to `true`.
 
 **Demo data (development projects only):** `ALLOW_DEMO_SEED=true npm run seed` creates a `[DEMO] Acme Office` organization, 25 fake users (`demo-admin@osc.demo`, `demo-user01@osc.demo`… password `DemoPass123!`), four events (the first is the 20-joined / 16-paid Onion Bajji example) and flagged sample payments. Everything is marked *Demo data*, uses `DEMO-` references and a fake UPI ID. Never run it on a production project.
@@ -62,7 +59,7 @@ npm run test:e2e   # Playwright (first: npx playwright install). workflow.spec.t
 ## 6. Deploy to Vercel
 1. Push the project to GitHub (`.env*` is git-ignored).
 2. vercel.com → **Add New → Project** → import the repo (Next.js defaults are right).
-3. **Environment Variables:** all the `NEXT_PUBLIC_FIREBASE_*` values, `FIREBASE_SERVICE_ACCOUNT_JSON` (one line), `NEXT_PUBLIC_APP_URL=https://your-domain`, `CRON_SECRET`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`. Optional: payment and WhatsApp variables.
+3. **Environment Variables:** all the `NEXT_PUBLIC_FIREBASE_*` values, `FIREBASE_SERVICE_ACCOUNT_JSON` (one line), `NEXT_PUBLIC_APP_URL=https://your-domain`, `CRON_SECRET`. Optional: payment and WhatsApp variables.
 4. **Deploy.**
 5. Firebase console → Authentication → **Settings → Authorized domains** → add your Vercel/production domain (`localhost` is there by default).
 6. Set `NEXT_PUBLIC_APP_URL` to the final domain and redeploy.
@@ -106,8 +103,8 @@ The 78 tests include 30+ business-rule tests that run the real server logic (`sr
 * UPI references are matched by a human unless you add a merchant provider; personal-VPA QR codes may ignore the transaction reference.
 * WhatsApp sharing is click-to-chat; automation needs the Cloud API and approved templates.
 * Email verification is requested at sign-up but not enforced. Password reset uses Firebase's default email and hosted reset page (customize in Authentication → Templates).
-* Session cookies last 5 days; session verification checks Firebase revocation status.
-* Shared rate limiting requires a configured Upstash Redis REST database; protected operations fail closed if it is missing or unavailable.
+* Session cookies last 5 days and aren't checked for revocation on every request.
+* Single in-memory rate limiter per server instance (add Vercel Firewall for hard limits).
 * Event times use the organization's fixed time zone (default Asia/Kolkata); no UI to change it yet.
 * Notifications are in-app only (no push/email); live updates use Firestore listeners.
 * Single currency per event; no partial payments or splitting.

@@ -10,7 +10,7 @@ export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex"
 export { DomainError } from "./errors";
 
 export const C = {
-  users: "users", orgs: "organizations", memberships: "memberships", invitations: "invitations", orgAdminGuards: "org_admin_guards", events: "events",
+  users: "users", orgs: "organizations", memberships: "memberships", invitations: "invitations", events: "events",
   participants: "participants", payments: "payments", txnLocks: "txn_locks", paymentSettings: "payment_settings",
   webhookEvents: "webhook_events", expenses: "expenses", prepTasks: "prep_tasks", notifications: "notifications",
   activity: "activity_logs", counters: "counters", dishCategories: "dish_categories", savedDishes: "saved_dishes",

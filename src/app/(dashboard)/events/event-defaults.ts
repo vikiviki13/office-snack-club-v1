@@ -1,7 +1,6 @@
 import { isoToZonedInput } from "@/lib/utils/format";
 import type { EventInput } from "@/lib/validations";
 import type { SnackEvent } from "@/types";
-import { addCalendarDays, dateKeyInTimeZone } from "@/lib/utils/org-date";
 
 export function defaultsFor(userId: string, tz: string, e?: SnackEvent): EventInput {
   if (e) {
@@ -13,7 +12,7 @@ export function defaultsFor(userId: string, tz: string, e?: SnackEvent): EventIn
       description: e.description ?? "", special_instructions: e.special_instructions ?? "", visibility: e.visibility, payment_method: e.payment_method,
     };
   }
-  const day = addCalendarDays(dateKeyInTimeZone(new Date(), tz), 1);
+  const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   return {
     title: "", dish_name: "", dish_description: "", event_date: day, contribution_amount: 30, currency: "INR",
     collection_deadline: `${day}T16:00`, serving_time: `${day}T16:45`, location: "Office Cafeteria", max_participants: "",

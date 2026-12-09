@@ -1,8 +1,7 @@
 import "server-only";
 import { C, byDateDesc, db, getById, listWhere } from "./core";
 import { isSuperAdmin, getRole } from "./ops";
-import { sumByCurrency } from "@/lib/stats";
-import { classifyEventDate } from "@/lib/utils/org-date";
+import { round2 } from "@/lib/stats";
 import type { ParticipantRow } from "@/lib/stats";
 import type { Expense, Membership, NotificationRow, Organization, Payment, PaymentSettings, PrepTask, Profile, SnackEvent } from "@/types";
 
@@ -33,11 +32,11 @@ export async function getEventFor(uid: string, eventId: string): Promise<Ev | nu
   return ev;
 }
 
-export async function listEvents(orgId: string, manager: boolean, view: "upcoming" | "past" | "all", now: Date, timeZone: string): Promise<Ev[]> {
+export async function listEvents(orgId: string, manager: boolean, view: "upcoming" | "past" | "all", today: string): Promise<Ev[]> {
   let list = await listWhere<Ev>(C.events, ["org_id", orgId]);
   if (!manager) list = list.filter((e) => e.status !== "draft");
-  if (view === "upcoming") return list.filter((e) => classifyEventDate(e.event_date, now, timeZone) !== "past" && e.status !== "cancelled").sort((a, b) => a.event_date.localeCompare(b.event_date));
-  if (view === "past") list = list.filter((e) => classifyEventDate(e.event_date, now, timeZone) === "past");
+  if (view === "upcoming") return list.filter((e) => e.event_date >= today && e.status !== "cancelled").sort((a, b) => a.event_date.localeCompare(b.event_date));
+  if (view === "past") list = list.filter((e) => e.event_date < today);
   return list.sort(byDateDesc("event_date")).slice(0, 100);
 }
 
@@ -53,7 +52,7 @@ export async function listParticipantRows(eventId: string): Promise<ParticipantR
     return {
       id: p.id, user_id: p.user_id, status: p.status, joined_at: p.joined_at,
       profiles: u ? { full_name: u.full_name, email: u.email, phone: u.phone ?? null } : null,
-      payment: pay ? { id: pay.id, status: pay.status, amount: pay.amount, currency: pay.currency, reference: pay.reference, upi_txn_ref: pay.upi_txn_ref, proof_path: pay.proof_path, rejection_reason: pay.rejection_reason, submitted_at: pay.submitted_at, is_demo: pay.is_demo, created_at: pay.created_at, verified_at: pay.verified_at, verification_source: pay.verification_source, provider: pay.provider, provider_transaction_id: pay.provider_transaction_id } : null,
+      payment: pay ? { id: pay.id, status: pay.status, amount: pay.amount, reference: pay.reference, upi_txn_ref: pay.upi_txn_ref, proof_path: pay.proof_path, rejection_reason: pay.rejection_reason, submitted_at: pay.submitted_at, is_demo: pay.is_demo } : null,
     } satisfies ParticipantRow;
   }));
   return rows.sort((a, b) => a.joined_at.localeCompare(b.joined_at));
@@ -67,10 +66,8 @@ export async function myPaymentForEvent(uid: string, eventId: string): Promise<{
 }
 
 export async function listEventLogs(eventId: string, limit = 12) {
-  const logs = (await listWhere<{ action: string; actor_id?: string | null; created_at: string }>(C.activity, ["event_id", eventId])).sort(byDateDesc("created_at")).slice(0, limit);
-  const actors = await Promise.all([...new Set(logs.map((l) => l.actor_id).filter((id): id is string => Boolean(id)))].map(async (id) => [id, await getById<Profile>(C.users, id)] as const));
-  const actorById = new Map(actors);
-  return logs.map((log) => ({ ...log, actor: log.actor_id ? actorById.get(log.actor_id)?.full_name ?? "" : "" }));
+  const logs = await listWhere<{ action: string; created_at: string }>(C.activity, ["event_id", eventId]);
+  return logs.sort(byDateDesc("created_at")).slice(0, limit);
 }
 
 export async function countDuplicateAttempts(eventId: string): Promise<number> {
@@ -136,28 +133,23 @@ export async function countUnread(uid: string): Promise<number> {
   return (await listWhere<{ read_at: string | null }>(C.notifications, ["user_id", uid], ["read_at", null])).length;
 }
 
-export interface OrgEventStat { event: Ev; joined: number; paid: number; awaiting: number; collected: number; collectedByCurrency: Record<string, number>; expenses: number; expensesByCurrency: Record<string, number>; rate: number }
+export interface OrgEventStat { event: Ev; joined: number; paid: number; awaiting: number; collected: number; expenses: number; rate: number }
 
 export async function loadOrgStats(orgId: string, limit = 12): Promise<OrgEventStat[]> {
   const events = (await listWhere<Ev>(C.events, ["org_id", orgId])).filter((e) => e.status !== "draft").sort(byDateDesc("event_date")).slice(0, limit);
   const [parts, pays, exps] = await Promise.all([
     listWhere<{ event_id: string; status: string }>(C.participants, ["org_id", orgId]),
     listWhere<Pay>(C.payments, ["org_id", orgId]),
-    listWhere<{ event_id: string; amount: number; currency?: string }>(C.expenses, ["org_id", orgId]),
+    listWhere<{ event_id: string; amount: number }>(C.expenses, ["org_id", orgId]),
   ]);
   return events.map((event) => {
     const joined = parts.filter((p) => p.event_id === event.id && p.status === "joined").length;
     const mine = pays.filter((p) => p.event_id === event.id);
     const paid = mine.filter((p) => p.status === "paid");
-    const collectedByCurrency = sumByCurrency(paid.map((p) => ({ amount: Number(p.amount), currency: p.currency ?? event.currency })));
-    // Expenses are recorded against an event and use that event's currency; no conversion is implied.
-    const eventExpenses = exps.filter((x) => x.event_id === event.id);
-    const expensesByCurrency = sumByCurrency(eventExpenses.map((x) => ({ amount: Number(x.amount), currency: x.currency ?? event.currency })));
-    const expenses = expensesByCurrency[event.currency] ?? 0;
     return {
       event, joined, paid: paid.length, awaiting: mine.filter((p) => p.status === "awaiting_verification").length,
-      collected: collectedByCurrency[event.currency] ?? 0, collectedByCurrency,
-      expenses, expensesByCurrency,
+      collected: round2(paid.reduce((s, p) => s + Number(p.amount), 0)),
+      expenses: round2(exps.filter((x) => x.event_id === event.id).reduce((s, x) => s + Number(x.amount), 0)),
       rate: joined ? Math.round((paid.length / joined) * 100) : 0,
     };
   });
@@ -174,36 +166,6 @@ export async function listRecentPayments(orgId: string, n = 6) {
   return pays.map((p) => ({ ...p, payer: profileById.get(p.user_id)?.full_name ?? "", dish: eventById.get(p.event_id)?.dish_name ?? "" }));
 }
 
-export async function listPendingPayments(orgId: string, n = 6) {
-  const all = (await listWhere<Pay>(C.payments, ["org_id", orgId], ["status", "awaiting_verification"]))
-    .sort(byDateDesc("submitted_at"));
-  const pays = all.slice(0, n);
-  const [profiles, events] = await Promise.all([
-    Promise.all([...new Set(pays.map((p) => p.user_id))].map(async (id) => [id, await getById<Profile>(C.users, id)] as const)),
-    Promise.all([...new Set(pays.map((p) => p.event_id))].map(async (id) => [id, await getById<Ev>(C.events, id)] as const)),
-  ]);
-  const profileById = new Map(profiles);
-  const eventById = new Map(events);
-  return { count: all.length, rows: pays.map((payment) => ({ ...payment, payer: profileById.get(payment.user_id)?.full_name ?? "Participant", event: eventById.get(payment.event_id) })) };
-}
-
-export async function listRecentExpenses(orgId: string, n = 5) {
-  const [expenses, events] = await Promise.all([
-    listWhere<Expense & { created_at?: string; created_by?: string }>(C.expenses, ["org_id", orgId]),
-    listWhere<Ev>(C.events, ["org_id", orgId]),
-  ]);
-  const eventById = new Map(events.map((event) => [event.id, event]));
-  const sorted = expenses.sort(byDateDesc("created_at")).slice(0, n);
-  const payers = await Promise.all([...new Set(sorted.map((item) => item.paid_by).filter((id): id is string => Boolean(id)))].map(async (id) => [id, await getById<Profile>(C.users, id)] as const));
-  const payerById = new Map(payers);
-  return sorted.map((expense) => ({
-    ...expense,
-    currency: expense.currency ?? eventById.get(expense.event_id)?.currency ?? "UNKNOWN",
-    eventTitle: eventById.get(expense.event_id)?.dish_name ?? "Event",
-    payerName: expense.paid_by ? payerById.get(expense.paid_by)?.full_name ?? "Member" : "Not specified",
-  }));
-}
-
 export async function listRecentActivity(orgId: string, n = 8) {
   const logs = (await listWhere<{ action: string; actor_id: string | null; created_at: string }>(C.activity, ["org_id", orgId])).sort(byDateDesc("created_at")).slice(0, n);
   const actors = await Promise.all([...new Set(logs.map((l) => l.actor_id).filter((id): id is string => Boolean(id)))].map(async (id) => [id, await getById<Profile>(C.users, id)] as const));
@@ -212,12 +174,7 @@ export async function listRecentActivity(orgId: string, n = 8) {
 }
 
 export async function listMonthlyExpenses(orgId: string) {
-  const [expenses, events] = await Promise.all([
-    listWhere<{ event_id: string; amount: number; purchase_date: string; currency?: string }>(C.expenses, ["org_id", orgId]),
-    listWhere<Ev>(C.events, ["org_id", orgId]),
-  ]);
-  const currencyByEvent = new Map(events.map((event) => [event.id, event.currency]));
-  return expenses.map((expense) => ({ ...expense, currency: expense.currency ?? currencyByEvent.get(expense.event_id) ?? "UNKNOWN" }));
+  return listWhere<{ amount: number; purchase_date: string }>(C.expenses, ["org_id", orgId]);
 }
 
 export async function countMembers(orgId: string): Promise<number> {

@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { csvEscape, formatMoney, isoToZonedInput, zonedInputToIso, formatTime } from "@/lib/utils/format";
-import { clientIp, rateLimit } from "@/lib/utils/rate-limit";
+import { rateLimit, resetRateLimits } from "@/lib/utils/rate-limit";
 import { can, isManager } from "@/lib/permissions";
 import { safeNext } from "@/lib/auth-paths";
 
@@ -8,9 +8,6 @@ describe("formatting", () => {
   it("formats rupees", () => {
     expect(formatMoney(30)).toContain("30");
     expect(formatMoney(30)).toContain("₹");
-    expect(formatMoney(30)).toContain("INR");
-    expect(formatMoney(30, "USD")).toContain("USD");
-    expect(formatMoney(1234, "JPY")).toContain("¥");
     expect(formatMoney(480.5)).toContain("480.50");
   });
   it("converts IST wall-clock input to UTC and back", () => {
@@ -26,44 +23,11 @@ describe("formatting", () => {
 });
 
 describe("rate limiter", () => {
-  const counts = new Map<string, { count: number; resetAt: number }>();
-  beforeEach(() => {
-    counts.clear();
-    vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://redis.example.test");
-    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "test-token");
-    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      const cmd = JSON.parse(String(init?.body)) as string[];
-      const key = cmd[3], windowMs = Number(cmd[4]), now = Date.now();
-      let bucket = counts.get(key);
-      if (!bucket || bucket.resetAt <= now) { bucket = { count: 0, resetAt: now + windowMs }; counts.set(key, bucket); }
-      bucket.count++;
-      return new Response(JSON.stringify({ result: [bucket.count, bucket.resetAt - now] }), { status: 200 });
-    }));
-  });
-  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); });
-  it("allows requests up to the limit and blocks further requests with a retry delay", async () => {
-    for (let i = 0; i < 3; i++) expect((await rateLimit("k", 3, 1000)).ok).toBe(true);
-    const blocked = await rateLimit("k", 3, 1000);
-    expect(blocked.ok).toBe(false);
-    expect(blocked.retryAfterSec).toBeGreaterThan(0);
-  });
-  it("allows requests after the shared window expires", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-09T00:00:00Z"));
-    expect((await rateLimit("k", 1, 1000)).ok).toBe(true);
-    expect((await rateLimit("k", 1, 1000)).ok).toBe(false);
-    vi.advanceTimersByTime(1001);
-    expect((await rateLimit("k", 1, 1000)).ok).toBe(true);
-  });
-  it("fails closed when configuration or the shared store is unavailable", async () => {
-    vi.stubEnv("UPSTASH_REDIS_REST_URL", "");
-    expect(await rateLimit("k", 2, 1000)).toMatchObject({ ok: false, unavailable: true });
-    vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://redis.example.test");
-    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-    expect(await rateLimit("k", 2, 1000)).toMatchObject({ ok: false, unavailable: true });
-  });
-  it("uses the final proxy-added forwarded address", () => {
-    expect(clientIp(new Headers({ "x-forwarded-for": "spoofed, client, proxy" }))).toBe("proxy");
+  beforeEach(() => resetRateLimits());
+  it("blocks after the limit and recovers after the window", () => {
+    for (let i = 0; i < 3; i++) expect(rateLimit("k", 3, 1000, 0).ok).toBe(true);
+    expect(rateLimit("k", 3, 1000, 10).ok).toBe(false);
+    expect(rateLimit("k", 3, 1000, 1500).ok).toBe(true);
   });
 });
 
