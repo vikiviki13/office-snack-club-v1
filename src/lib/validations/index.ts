@@ -55,7 +55,8 @@ export const eventSchema = z
       .union([z.literal(""), z.coerce.number().int("Whole numbers only").min(1).max(1000)])
       .optional()
       .transform((v) => (v === "" || v === undefined ? null : v)),
-    organizer_id: z.string().uuid("Choose an organizer"),
+    // Firebase Auth user IDs are opaque strings, not UUIDs.
+    organizer_id: z.string().trim().min(1, "Choose an organizer").max(128, "Choose a valid organizer"),
     description: optionalText(1000),
     special_instructions: optionalText(500),
     visibility: z.enum(["organization", "invite_link"]).default("organization"),

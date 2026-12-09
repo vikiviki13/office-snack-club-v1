@@ -9,6 +9,7 @@ import { uploadValidated, validateUpload } from "@/lib/storage";
 import { zonedInputToIso } from "@/lib/utils/format";
 import { getById } from "@/lib/db/core";
 import { C } from "@/lib/db/core";
+import { getRole } from "@/lib/db/ops";
 import { createEvent, deleteDraftEvent, joinByToken, joinEvent, leaveEvent, removeParticipant, setComplimentary, setEventStatus, setPrepStage, updateEvent, type EventRow } from "@/lib/db/ops";
 import type { ActionState, EventStatus, PrepStage, SnackEvent } from "@/types";
 
@@ -33,6 +34,8 @@ export async function saveEventAction(formData: FormData): Promise<ActionState> 
   const { user, active } = await requireManager();
   const parsed = eventSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { fieldErrors: flatten(parsed.error.issues) };
+  const organizerRole = await getRole(active.org_id, parsed.data.organizer_id);
+  if (!organizerRole || organizerRole === "participant") return { fieldErrors: { organizer_id: "Choose an organizer from this organization" } };
   const photo = formData.get("dish_photo");
   const photoFile = photo instanceof File && photo.size > 0 ? photo : null;
   const photoErr = validateUpload(photoFile, { imagesOnly: true });
