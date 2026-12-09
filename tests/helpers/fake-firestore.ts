@@ -5,6 +5,9 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v ?? null));
 
 export class FakeFirestore {
   private store = new Map<string, Map<string, Data>>();
+  private transactionTail: Promise<void> = Promise.resolve();
+  private nextTransactionError: Error | null = null;
+  failNextTransaction(error = new Error("Injected transaction failure")) { this.nextTransactionError = error; }
   private col(name: string) { if (!this.store.has(name)) this.store.set(name, new Map()); return this.store.get(name)!; }
   dump(name: string): (Data & { id: string })[] { return [...this.col(name)].map(([id, d]) => ({ id, ...clone(d) })); }
 
@@ -15,14 +18,27 @@ export class FakeFirestore {
     delete: (r: FakeDoc) => { ops.push(() => r._delete()); return b; }, commit: async () => { ops.forEach((o) => o()); },
   }; return b; }
   async runTransaction<T>(fn: (tx: FakeTx) => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const previous = this.transactionTail;
+    this.transactionTail = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
     const writes: (() => void)[] = [];
     const tx: FakeTx = {
       get: async (x: FakeDoc | FakeQuery) => x.get(),
       set: (r, d) => { writes.push(() => r._set(d)); return tx; }, update: (r, d) => { writes.push(() => r._update(d)); return tx; }, delete: (r) => { writes.push(() => r._delete()); return tx; },
     };
-    const out = await fn(tx);
-    writes.forEach((w) => w()); // all-or-nothing: only applied if the callback did not throw
-    return out;
+    try {
+      if (this.nextTransactionError) {
+        const error = this.nextTransactionError;
+        this.nextTransactionError = null;
+        throw error;
+      }
+      const out = await fn(tx);
+      writes.forEach((w) => w()); // all-or-nothing: only applied if the callback did not throw
+      return out;
+    } finally {
+      release();
+    }
   }
   _get(c: string, id: string) { return this.col(c).get(id); }
   _put(c: string, id: string, d: Data) { this.col(c).set(id, clone(d)); }

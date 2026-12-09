@@ -35,6 +35,9 @@ export const resetSchema = z.object({ password: passwordSchema });
 export const profileSchema = z.object({ full_name: z.string().trim().min(2, "Enter your name").max(80), phone });
 
 export const orgSchema = z.object({ name: z.string().trim().min(2, "Name is too short").max(80) });
+export const organizationTimezoneSchema = z.string().trim().min(1, "Enter an IANA timezone").max(100).refine((zone) => {
+  try { new Intl.DateTimeFormat("en", { timeZone: zone }).format(0); return true; } catch { return false; }
+}, "Enter a valid IANA timezone, such as Asia/Kolkata or America/New_York");
 export const inviteSchema = z.object({
   email: z.union([z.literal(""), emailSchema]).optional().transform((v) => v || undefined),
   role: z.enum(["participant", "organizer", "admin"]),
@@ -80,11 +83,12 @@ export const paymentSettingsSchema = z.object({
 
 export const expenseSchema = z.object({
   event_id: z.string().uuid(),
+  currency: z.enum(["INR", "USD", "EUR", "GBP", "AED"]).default("INR"),
   category: z.enum(["ingredients", "oil_gas", "packaging", "delivery", "equipment", "other"]),
   description: z.string().trim().min(2, "Describe the expense").max(200),
   amount: z.coerce.number({ error: "Enter an amount" }).min(0).max(1000000),
   purchase_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  paid_by: z.union([z.literal(""), z.string().uuid()]).transform((v) => v || null),
+  paid_by: z.union([z.literal(""), z.string().trim().min(1).max(128)]).transform((v) => v || null),
   notes: optionalText(500),
 });
 export const taskSchema = z.object({

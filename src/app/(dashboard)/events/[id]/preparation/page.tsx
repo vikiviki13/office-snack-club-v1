@@ -11,7 +11,7 @@ import { SubmitButton } from "@/components/shared/submit-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { formatMoney, formatTime } from "@/lib/utils/format";
+import { formatCurrencyTotals, formatTime } from "@/lib/utils/format";
 import { snackReadyMessage, waLink } from "@/lib/whatsapp/links";
 import { cn } from "@/lib/utils/cn";
 import type { PrepStage } from "@/types";
@@ -23,9 +23,9 @@ const STAGES: [PrepStage, string][] = [
   ["preparation_started", "Preparation started"], ["cooking_completed", "Cooking completed"], ["snacks_ready", "Snacks ready"], ["distribution_completed", "Distribution completed"],
 ];
 
-export default async function PreparationPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
+export default async function PreparationPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; message?: string }> }) {
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, message } = await searchParams;
   const { active } = await requireManager();
   const e = await getEvent(id);
   const tz = active.organizations.timezone;
@@ -37,12 +37,12 @@ export default async function PreparationPage({ params, searchParams }: { params
 
   return (
     <div className="flex flex-col gap-5">
-      <Flash error={error} />
+      <Flash error={error} message={message} />
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Confirmed paid" value={summary.paid} tone="success" />
         <Stat label="Complimentary" value={e.complimentary_portions} />
         <Stat label="Total portions" value={summary.portions} hint="Verified payments + complimentary" />
-        <Stat label="Collected" value={formatMoney(summary.confirmed, e.currency)} />
+        <Stat label="Collected" value={formatCurrencyTotals(summary.confirmedByCurrency)} />
       </section>
 
       <Card>
@@ -95,11 +95,11 @@ export default async function PreparationPage({ params, searchParams }: { params
               {tasks.map((t) => (
                 <li key={t.id} className="flex items-center gap-3 py-2">
                   <form action={toggleTaskAction}>
-                    <input type="hidden" name="task_id" value={t.id} /><input type="hidden" name="done" value={String(!t.is_done)} />
+                    <input type="hidden" name="event_id" value={id} /><input type="hidden" name="task_id" value={t.id} /><input type="hidden" name="done" value={String(!t.is_done)} />
                     <button aria-label={t.is_done ? `Mark ${t.title} not done` : `Mark ${t.title} done`} aria-pressed={t.is_done} className={cn("flex size-7 items-center justify-center rounded-lg border", t.is_done ? "border-primary bg-primary text-primary-foreground" : "border-border")}>{t.is_done ? <Check className="size-4" aria-hidden /> : null}</button>
                   </form>
                   <span className={cn("min-w-0 flex-1 text-sm", t.is_done && "text-muted-foreground line-through")}>{t.title}{t.quantity ? <span className="text-muted-foreground"> · {t.quantity}</span> : null}<span className="ml-2 text-xs uppercase text-muted-foreground">{t.kind}</span></span>
-                  <form action={deleteTaskAction}><input type="hidden" name="task_id" value={t.id} /><Button type="submit" variant="ghost" size="icon" aria-label={`Delete ${t.title}`}><Trash2 /></Button></form>
+                  <form action={deleteTaskAction}><input type="hidden" name="event_id" value={id} /><input type="hidden" name="task_id" value={t.id} /><Button type="submit" variant="ghost" size="icon" aria-label={`Delete ${t.title}`}><Trash2 /></Button></form>
                 </li>
               ))}
             </ul>

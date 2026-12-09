@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireContext } from "@/lib/auth";
+import { friendlyError } from "@/lib/errors";
 import { C, db } from "@/lib/db/core";
 import { ORG_COOKIE, SESSION_COOKIE } from "@/lib/env";
 import { profileSchema } from "@/lib/validations";
@@ -24,7 +25,11 @@ export async function updateProfileAction(_prev: ActionState, formData: FormData
     for (const i of parsed.error.issues) fe[String(i.path[0])] ??= i.message;
     return { fieldErrors: fe };
   }
-  await db().collection(C.users).doc(user.id).update({ full_name: parsed.data.full_name, phone: parsed.data.phone ?? null });
+  try {
+    await db().collection(C.users).doc(user.id).update({ full_name: parsed.data.full_name, phone: parsed.data.phone ?? null });
+  } catch (e) {
+    return { error: friendlyError(e) };
+  }
   revalidatePath("/", "layout");
   return { ok: true, message: "Profile saved." };
 }

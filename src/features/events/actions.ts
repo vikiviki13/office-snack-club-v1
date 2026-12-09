@@ -6,7 +6,8 @@ import { requireContext, requireManager, requireOrgContext } from "@/lib/auth";
 import { friendlyError } from "@/lib/errors";
 import { eventSchema } from "@/lib/validations";
 import { uploadValidated, validateUpload } from "@/lib/storage";
-import { zonedInputToIso } from "@/lib/utils/format";
+import { isoToZonedInput, zonedInputToIso } from "@/lib/utils/format";
+import { addCalendarDays, dateKeyInTimeZone } from "@/lib/utils/org-date";
 import { getById } from "@/lib/db/core";
 import { C } from "@/lib/db/core";
 import { getRole } from "@/lib/db/ops";
@@ -67,16 +68,26 @@ export async function saveEventAction(formData: FormData): Promise<ActionState> 
 
 export async function duplicateEventAction(formData: FormData) {
   const { user, active } = await requireManager();
-  const src = await getById<SnackEvent>(C.events, String(formData.get("event_id")));
-  if (!src || src.org_id !== active.org_id) redirect("/events");
-  const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
-  const shift = (iso: string) => new Date(new Date(day + "T00:00:00Z").getTime() + (new Date(iso).getTime() % 86400000)).toISOString();
-  const id = await createEvent(user.id, active.org_id, {
-    title: src.title, dish_name: src.dish_name, dish_description: src.dish_description, event_date: day, contribution_amount: src.contribution_amount,
-    currency: src.currency, collection_deadline: shift(src.collection_deadline), serving_time: shift(src.serving_time), location: src.location,
-    max_participants: src.max_participants, organizer_id: src.organizer_id, description: src.description, special_instructions: src.special_instructions,
-    visibility: src.visibility, payment_method: src.payment_method,
-  }, src.dish_photo_path);
+  const sourceId = String(formData.get("event_id") ?? "");
+  let id: string;
+  try {
+    const src = await getById<SnackEvent>(C.events, sourceId);
+    if (!src || src.org_id !== active.org_id) throw new Error("Event not found");
+    const tz = active.organizations.timezone;
+    const day = addCalendarDays(dateKeyInTimeZone(new Date(), tz), 1);
+    const shift = (iso: string) => {
+      const local = isoToZonedInput(iso, tz);
+      return zonedInputToIso(`${day}T${local.slice(11)}`, tz);
+    };
+    id = await createEvent(user.id, active.org_id, {
+      title: src.title, dish_name: src.dish_name, dish_description: src.dish_description, event_date: day, contribution_amount: src.contribution_amount,
+      currency: src.currency, collection_deadline: shift(src.collection_deadline), serving_time: shift(src.serving_time), location: src.location,
+      max_participants: src.max_participants, organizer_id: src.organizer_id, description: src.description, special_instructions: src.special_instructions,
+      visibility: src.visibility, payment_method: src.payment_method,
+    }, src.dish_photo_path);
+  } catch (e) {
+    redirect(`/events/${encodeURIComponent(sourceId)}?error=${encodeURIComponent(friendlyError(e))}`);
+  }
   revalidatePath("/", "layout");
   redirect(`/events/${id}/edit`);
 }
@@ -101,15 +112,20 @@ export async function setPrepStageAction(formData: FormData): Promise<void> {
 
 export async function deleteDraftEventAction(formData: FormData) {
   const { user } = await requireManager();
-  try { await deleteDraftEvent(user.id, String(formData.get("event_id"))); } catch { /* shown on next load */ }
+  const id = String(formData.get("event_id") ?? "");
+  try { await deleteDraftEvent(user.id, id); } catch (e) { redirect(`/events/${encodeURIComponent(id)}?error=${encodeURIComponent(friendlyError(e))}`); }
   revalidatePath("/", "layout");
   redirect("/events");
 }
 
 export async function setComplimentaryAction(formData: FormData) {
   const { user } = await requireManager();
-  await setComplimentary(user.id, String(formData.get("event_id")), Number(formData.get("complimentary")));
+  const eventId = String(formData.get("event_id") ?? "");
+  const portions = Number(formData.get("complimentary"));
+  if (!Number.isInteger(portions) || portions < 0 || portions > 500) redirect(`/events/${encodeURIComponent(eventId)}/preparation?error=Enter+a+whole+number+from+0+to+500`);
+  try { await setComplimentary(user.id, eventId, portions); } catch (e) { redirect(`/events/${encodeURIComponent(eventId)}/preparation?error=${encodeURIComponent(friendlyError(e))}`); }
   revalidatePath("/", "layout");
+  redirect(`/events/${encodeURIComponent(eventId)}/preparation?message=Portions+saved`);
 }
 
 export async function joinEventAction(formData: FormData): Promise<void> {

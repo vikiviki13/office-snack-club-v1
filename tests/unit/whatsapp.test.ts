@@ -16,7 +16,7 @@ describe("WhatsApp links", () => {
     const m = inviteMessage(ev, "https://x.test/e/abc", "Asia/Kolkata");
     expect(m).toContain("🥘 OFFICE SNACK CLUB");
     expect(m).toContain("Today's dish: Onion Bajji");
-    expect(m).toContain("₹30 per person");
+    expect(m).toContain("₹30 INR per person");
     expect(m).toContain("4:45 PM");
     expect(m).toContain("https://x.test/e/abc");
     expect(m.trim().endsWith("Dish is yours. ❤️")).toBe(true);

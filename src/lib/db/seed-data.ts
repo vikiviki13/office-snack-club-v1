@@ -1,4 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
+import { addCalendarDays, dateKeyInTimeZone } from "@/lib/utils/org-date";
+import { zonedInputToIso } from "@/lib/utils/format";
 
 /*
  * DEMO seed (development projects only). Every record is flagged is_demo, the organization is named "[DEMO] ...",
@@ -18,7 +20,8 @@ export async function seedDemo(db: Firestore, createUser: (u: SeedUser) => Promi
   if ((await db.collection("organizations").doc(DEMO_ORG_ID).get()).exists) return { events: 0, users: 0 };
   const iso = (d: Date) => d.toISOString();
   const t = iso(now);
-  const day = (offset: number) => iso(new Date(now.getTime() - offset * 86400000)).slice(0, 10);
+  const timezone = "Asia/Kolkata";
+  const day = (offset: number) => addCalendarDays(dateKeyInTimeZone(now, timezone), -offset);
   const writes: { path: string; data: object }[] = [];
   const put = (col: string, id: string, data: object) => writes.push({ path: `${col}/${id}`, data });
 
@@ -29,14 +32,14 @@ export async function seedDemo(db: Firestore, createUser: (u: SeedUser) => Promi
     put("users", uid(i), { full_name: name, email, phone: null, avatar_url: null, is_super_admin: false, created_at: t });
     put("memberships", `${DEMO_ORG_ID}_${uid(i)}`, { org_id: DEMO_ORG_ID, user_id: uid(i), role: i === 0 ? "admin" : "participant", created_at: t });
   }
-  put("organizations", DEMO_ORG_ID, { name: "[DEMO] Acme Office", slug: "demo-acme-office", timezone: "Asia/Kolkata", is_demo: true, created_by: uid(0), created_at: t });
+  put("organizations", DEMO_ORG_ID, { name: "[DEMO] Acme Office", slug: "demo-acme-office", timezone, is_demo: true, created_by: uid(0), created_at: t });
   put("payment_settings", DEMO_ORG_ID, { org_id: DEMO_ORG_ID, upi_id: "demo.payee@okdemo", payee_name: "Demo Payee", qr_image_path: null, instructions: "DEMO ONLY — this UPI ID is fake. Do not send real money.", preferred_method: "manual" });
 
   for (let e = 1; e <= 4; e++) {
     const evId = `demo-event-${e}`;
     const date = day((e - 1) * 7);
     const open = e === 1;
-    const at = (hhmm: string) => iso(new Date(new Date(`${date}T${hhmm}:00+05:30`)));
+    const at = (hhmm: string) => zonedInputToIso(`${date}T${hhmm}`, timezone);
     put("events", evId, {
       org_id: DEMO_ORG_ID, code: `EVT-${date.slice(0, 4)}-${String(e).padStart(3, "0")}`, title: `Snack Club — ${DISHES[e - 1]}`, dish_name: DISHES[e - 1], dish_description: null, dish_photo_path: null,
       event_date: date, contribution_amount: 30, currency: "INR", collection_deadline: at("16:00"), serving_time: at("16:45"), location: "Office Cafeteria", max_participants: null,

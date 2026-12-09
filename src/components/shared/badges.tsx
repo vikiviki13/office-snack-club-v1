@@ -15,10 +15,12 @@ export const EVENT_STATUS: Record<EventStatus, { label: string; tone: "neutral" 
 
 export const PAYMENT_STATUS: Record<PaymentStatus, { label: string; tone: "neutral" | "success" | "warning" | "danger" | "brand" }> = {
   pending: { label: "Pending", tone: "warning" },
+  processing: { label: "Processing", tone: "brand" },
   awaiting_verification: { label: "Awaiting verification", tone: "brand" },
   paid: { label: "Paid", tone: "success" },
   failed: { label: "Failed", tone: "danger" },
   expired: { label: "Expired", tone: "neutral" },
+  cancelled: { label: "Cancelled", tone: "neutral" },
   refunded: { label: "Refunded", tone: "neutral" },
   rejected: { label: "Rejected", tone: "danger" },
 };

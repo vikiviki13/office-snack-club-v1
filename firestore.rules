@@ -4,8 +4,8 @@ service cloud.firestore {
 
     // SECURITY MODEL
     // Every write (and almost every read) goes through the Next.js server with the Admin SDK, which bypasses these rules and
-    // enforces roles in code (src/lib/db/ops.ts). So these rules grant NO client writes at all, and only the narrow reads that
-    // power live updates. Anything not listed below is denied by default: users, memberships, invitations, payment settings,
+    // enforces roles in transactions (src/lib/db/ops.ts). So these rules grant NO client writes at all, and only the narrow reads that
+    // power live updates. Anything not listed below is denied by default: users, memberships, invitations, org_admin_guards, payment settings,
     // webhook events, txn_locks, expenses, activity logs, counters...
 
     function signedIn() { return request.auth != null; }

@@ -9,12 +9,14 @@ import { Flash, Stat } from "@/components/shared/common";
 import { PaymentStatusBadge } from "@/components/shared/badges";
 import { SubmitButton } from "@/components/shared/submit-button";
 import { CopyButton } from "@/components/shared/copy-button";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { ConfirmSubmit } from "@/components/shared/confirm-submit";
+import { EventLifecycle } from "@/components/shared/event-lifecycle";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { appUrl } from "@/lib/env";
 import { dishPhotoUrl } from "@/lib/media";
 import { cancellationMessage, inviteMessage, summaryMessage, waLink } from "@/lib/whatsapp/links";
-import { formatDateTime, formatMoney, timeAgo } from "@/lib/utils/format";
+import { formatCurrencyTotals, formatDateTime, formatMoney, timeAgo } from "@/lib/utils/format";
 import type { EventStatus } from "@/types";
 
 export const metadata: Metadata = { title: "Event details" };
@@ -43,12 +45,12 @@ export default async function EventOverview({ params, searchParams }: { params: 
   const e = await getEvent(id);
   const tz = active.organizations.timezone;
   const link = `${appUrl()}/e/${e.share_token}`;
-  const photo = await dishPhotoUrl(e.dish_photo_path);
+  const photo = await dishPhotoUrl(e.dish_photo_path, e.org_id);
 
   const [{ summary }, myPay, hist] = await Promise.all([
     isManager ? getEventSummary(e) : Promise.resolve({ summary: null }),
     myPaymentForEvent(user.id, id),
-    isManager ? listEventLogs(id) : Promise.resolve([]),
+    isManager ? listEventLogs(id, 60) : Promise.resolve([]),
   ]);
   const joined = Boolean(myPay?.joined);
   const canJoin = e.status === "open_for_joining" && new Date(e.collection_deadline) > new Date();
@@ -83,7 +85,7 @@ export default async function EventOverview({ params, searchParams }: { params: 
                 <div className="flex flex-wrap gap-2">
                   <Link href={`/pay/${myPay.id}`} className={buttonVariants()}>{myPay.status === "pending" || myPay.status === "rejected" ? "Pay now" : "View payment"}</Link>
                   {["open_for_joining", "collection_closing"].includes(e.status) && myPay.status !== "paid" && myPay.status !== "awaiting_verification" ? (
-                    <form action={leaveEventAction}><input type="hidden" name="event_id" value={e.id} /><SubmitButton variant="outline">Leave event</SubmitButton></form>
+                    <ConfirmSubmit action={leaveEventAction} fields={{ event_id: e.id }} label="Leave event" title="Leave this snack event?" description="Your pending payment will be expired. You can rejoin while collection is open." confirmLabel="Leave event" variant="outline" />
                   ) : null}
                 </div>
               </>
@@ -100,7 +102,7 @@ export default async function EventOverview({ params, searchParams }: { params: 
             <Stat label="Joined" value={summary.joined} />
             <Stat label="Confirmed payments" value={summary.paid} tone="success" />
             <Stat label="Pending" value={summary.pending + summary.awaiting} tone="warning" hint={summary.awaiting ? `${summary.awaiting} awaiting verification` : undefined} />
-            <Stat label="Confirmed collection" value={formatMoney(summary.confirmed, e.currency)} hint={`${formatMoney(summary.expected, e.currency)} expected`} />
+            <Stat label="Confirmed collection" value={formatCurrencyTotals(summary.confirmedByCurrency)} hint={`${formatMoney(summary.expected, e.currency)} expected`} />
           </section>
         ) : null}
 
@@ -123,26 +125,39 @@ export default async function EventOverview({ params, searchParams }: { params: 
           <Card>
             <CardHeader><CardTitle>Lifecycle</CardTitle></CardHeader>
             <CardContent className="flex flex-col gap-2">
-              {steps.map((s) => (
-                <form key={s.to} action={setEventStatusAction}>
-                  <input type="hidden" name="event_id" value={e.id} /><input type="hidden" name="status" value={s.to} />
-                  <SubmitButton variant={s.variant ?? "default"} className="w-full">{s.label}</SubmitButton>
-                </form>
-              ))}
+              {steps.map((s) => {
+                const confirmations: Partial<Record<EventStatus, [string, string]>> = {
+                  open_for_joining: ["Open joining?", "Members will be able to join and receive an event notification."],
+                  published: ["Publish this event?", "Members will be notified that this snack event is on the menu."],
+                  collection_closed: ["Close payment collection?", "New joining will stop and unpaid requests will expire."],
+                  preparation_started: ["Start preparation?", "This advances the event into preparation."],
+                  snacks_ready: ["Mark snacks ready?", "Participants with confirmed payments will be notified."],
+                  completed: ["Complete this event?", "This marks distribution as finished."],
+                };
+                const confirmation = confirmations[s.to];
+                return confirmation ? <ConfirmSubmit key={s.to} action={setEventStatusAction} fields={{ event_id: e.id, status: s.to }} label={s.label} title={confirmation[0]} description={confirmation[1]} confirmLabel={s.label} variant={s.variant ?? "default"} className="w-full" /> : (
+                  <form key={s.to} action={setEventStatusAction}>
+                    <input type="hidden" name="event_id" value={e.id} /><input type="hidden" name="status" value={s.to} />
+                    <SubmitButton variant={s.variant ?? "default"} className="w-full">{s.label}</SubmitButton>
+                  </form>
+                );
+              })}
               {e.status !== "completed" ? <Link href={`/events/${e.id}/edit`} className={buttonVariants({ variant: "outline" })}><Pencil /> Edit event</Link> : null}
               <form action={duplicateEventAction}><input type="hidden" name="event_id" value={e.id} /><SubmitButton variant="outline" className="w-full"><CopyIcon /> Duplicate as new draft</SubmitButton></form>
               {cancellable ? (
                 <details className="rounded-xl border border-danger/30 p-3">
                   <summary className="cursor-pointer text-sm font-semibold text-danger">Cancel event…</summary>
                   <p className="mt-2 text-xs text-muted-foreground">Everyone who joined is notified. Refunds are arranged directly and recorded under Payments.</p>
-                  <form action={setEventStatusAction} className="mt-2"><input type="hidden" name="event_id" value={e.id} /><input type="hidden" name="status" value="cancelled" /><SubmitButton variant="danger" className="w-full">Cancel this event</SubmitButton></form>
+                  <ConfirmSubmit action={setEventStatusAction} fields={{ event_id: e.id, status: "cancelled" }} label="Cancel this event" title="Cancel this snack event?" description="Participants will be notified. Complete any refunds through your bank or payment provider, then record them separately." confirmLabel="Cancel event" variant="danger" className="mt-2 w-full" />
                 </details>
               ) : null}
               {e.status === "draft" ? (
-                <form action={deleteDraftEventAction}><input type="hidden" name="event_id" value={e.id} /><Button type="submit" variant="ghost" className="w-full text-danger">Delete draft</Button></form>
+                <ConfirmSubmit action={deleteDraftEventAction} fields={{ event_id: e.id }} label="Delete draft" title="Delete this draft?" description="This permanently removes the draft event." confirmLabel="Delete draft" variant="danger" className="w-full" />
               ) : null}
             </CardContent>
           </Card>
+
+          <EventLifecycle event={e} logs={hist} timezone={tz} />
 
           {e.status !== "draft" ? (
             <Card>
@@ -151,7 +166,7 @@ export default async function EventOverview({ params, searchParams }: { params: 
                 <p className="break-all rounded-lg bg-muted p-2 text-xs">{link}</p>
                 <CopyButton value={link} />
                 <a className={buttonVariants({ variant: "soft" })} href={waLink(inviteMessage(e, link, tz))} target="_blank" rel="noopener noreferrer"><MessageCircle /> Share invitation</a>
-                {summary ? <a className={buttonVariants({ variant: "outline" })} href={waLink(summaryMessage(e, summary.paid, summary.joined, summary.confirmed))} target="_blank" rel="noopener noreferrer">Share summary</a> : null}
+                {summary ? <a className={buttonVariants({ variant: "outline" })} href={waLink(summaryMessage(e, summary.paid, summary.joined, summary.confirmedByCurrency))} target="_blank" rel="noopener noreferrer">Share summary</a> : null}
                 {e.status === "cancelled" ? <a className={buttonVariants({ variant: "outline" })} href={waLink(cancellationMessage(e))} target="_blank" rel="noopener noreferrer">Share cancellation</a> : null}
                 <p className="text-xs text-muted-foreground">This opens WhatsApp with the message ready. You still tap Send.</p>
               </CardContent>

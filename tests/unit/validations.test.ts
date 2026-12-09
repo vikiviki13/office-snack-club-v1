@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eventSchema, expenseSchema, paymentSettingsSchema, registerSchema, submitPaymentSchema } from "@/lib/validations";
+import { eventSchema, expenseSchema, organizationTimezoneSchema, paymentSettingsSchema, registerSchema, submitPaymentSchema } from "@/lib/validations";
 
 const event = {
   title: "Friday snacks", dish_name: "Onion Bajji", event_date: "2026-12-04", contribution_amount: "30", currency: "INR",
@@ -38,7 +38,13 @@ describe("other validation", () => {
   });
   it("validates expenses", () => {
     const base = { event_id: "11111111-1111-4111-8111-111111111111", category: "ingredients", description: "Flour", amount: "210.50", purchase_date: "2026-12-04", paid_by: "" };
-    expect(expenseSchema.safeParse(base).success).toBe(true);
+    expect(expenseSchema.parse(base).currency).toBe("INR");
+    expect(expenseSchema.parse({ ...base, currency: "USD" }).currency).toBe("USD");
+    expect(expenseSchema.safeParse({ ...base, currency: "XYZ" }).success).toBe(false);
     expect(expenseSchema.safeParse({ ...base, amount: "-1" }).success).toBe(false);
+  });
+  it("accepts valid IANA organization timezones", () => {
+    expect(organizationTimezoneSchema.safeParse("America/Los_Angeles").success).toBe(true);
+    expect(organizationTimezoneSchema.safeParse("not/a-zone").success).toBe(false);
   });
 });

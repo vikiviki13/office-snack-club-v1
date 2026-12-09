@@ -15,7 +15,7 @@ export const getContext = cache(async () => {
   let uid: string;
   let email: string;
   try {
-    const decoded = await adminAuth().verifySessionCookie(token, false);
+    const decoded = await adminAuth().verifySessionCookie(token, true);
     uid = decoded.uid;
     email = decoded.email ?? "";
   } catch {
