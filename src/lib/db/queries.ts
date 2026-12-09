@@ -14,12 +14,11 @@ export async function getProfile(uid: string): Promise<Profile | null> {
 
 export async function listMemberships(uid: string): Promise<Membership[]> {
   const ms = await listWhere<{ org_id: string; role: Membership["role"]; created_at: string }>(C.memberships, ["user_id", uid]);
-  const out: Membership[] = [];
-  for (const m of ms.sort((a, b) => a.created_at.localeCompare(b.created_at))) {
-    const org = await getById<Organization>(C.orgs, m.org_id);
-    if (org) out.push({ org_id: m.org_id, role: m.role, organizations: org });
-  }
-  return out;
+  const rows = await Promise.all(ms.map(async (m) => ({ m, org: await getById<Organization>(C.orgs, m.org_id) })));
+  return rows
+    .filter((r): r is typeof r & { org: Organization & { id: string } } => Boolean(r.org))
+    .sort((a, b) => a.m.created_at.localeCompare(b.m.created_at))
+    .map(({ m, org }) => ({ org_id: m.org_id, role: m.role, organizations: org }));
 }
 
 /** Event visible to this user: a member of its organization, and drafts only for managers. */
@@ -87,12 +86,10 @@ export async function listPrepTasks(eventId: string): Promise<PrepTask[]> {
 
 export async function listOrganizers(orgId: string): Promise<{ id: string; name: string }[]> {
   const ms = await listWhere<{ user_id: string; role: string }>(C.memberships, ["org_id", orgId]);
-  const out: { id: string; name: string }[] = [];
-  for (const m of ms.filter((x) => x.role !== "participant")) {
+  return Promise.all(ms.filter((m) => m.role !== "participant").map(async (m) => {
     const u = await getById<Profile>(C.users, m.user_id);
-    out.push({ id: m.user_id, name: u?.full_name || u?.email || "Organizer" });
-  }
-  return out;
+    return { id: m.user_id, name: u?.full_name || u?.email || "Organizer" };
+  }));
 }
 
 export async function listMembers(orgId: string) {
@@ -133,7 +130,7 @@ export async function listNotifications(uid: string, limit = 60): Promise<Notifi
 }
 
 export async function countUnread(uid: string): Promise<number> {
-  return (await listWhere<{ read_at: string | null }>(C.notifications, ["user_id", uid])).filter((n) => !n.read_at).length;
+  return (await listWhere<{ read_at: string | null }>(C.notifications, ["user_id", uid], ["read_at", null])).length;
 }
 
 export interface OrgEventStat { event: Ev; joined: number; paid: number; awaiting: number; collected: number; expenses: number; rate: number }
@@ -160,14 +157,20 @@ export async function loadOrgStats(orgId: string, limit = 12): Promise<OrgEventS
 
 export async function listRecentPayments(orgId: string, n = 6) {
   const pays = (await listWhere<Pay>(C.payments, ["org_id", orgId])).sort(byDateDesc("created_at")).slice(0, n);
-  return Promise.all(pays.map(async (p) => ({
-    ...p, payer: (await getById<Profile>(C.users, p.user_id))?.full_name ?? "", dish: (await getById<Ev>(C.events, p.event_id))?.dish_name ?? "",
-  })));
+  const [profiles, events] = await Promise.all([
+    Promise.all([...new Set(pays.map((p) => p.user_id))].map(async (id) => [id, await getById<Profile>(C.users, id)] as const)),
+    Promise.all([...new Set(pays.map((p) => p.event_id))].map(async (id) => [id, await getById<Ev>(C.events, id)] as const)),
+  ]);
+  const profileById = new Map(profiles);
+  const eventById = new Map(events);
+  return pays.map((p) => ({ ...p, payer: profileById.get(p.user_id)?.full_name ?? "", dish: eventById.get(p.event_id)?.dish_name ?? "" }));
 }
 
 export async function listRecentActivity(orgId: string, n = 8) {
   const logs = (await listWhere<{ action: string; actor_id: string | null; created_at: string }>(C.activity, ["org_id", orgId])).sort(byDateDesc("created_at")).slice(0, n);
-  return Promise.all(logs.map(async (l) => ({ ...l, actor: l.actor_id ? (await getById<Profile>(C.users, l.actor_id))?.full_name ?? "" : "" })));
+  const actors = await Promise.all([...new Set(logs.map((l) => l.actor_id).filter((id): id is string => Boolean(id)))].map(async (id) => [id, await getById<Profile>(C.users, id)] as const));
+  const actorById = new Map(actors);
+  return logs.map((l) => ({ ...l, actor: l.actor_id ? actorById.get(l.actor_id)?.full_name ?? "" : "" }));
 }
 
 export async function listMonthlyExpenses(orgId: string) {
