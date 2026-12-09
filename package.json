@@ -55,6 +55,9 @@
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   },
+  "overrides": {
+    "jose": "^4.15.9"
+  },
   "engines": {
     "node": ">=20.9"
   }
