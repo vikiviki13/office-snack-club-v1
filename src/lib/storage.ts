@@ -47,3 +47,13 @@ export async function signedUrl(path: string | null | undefined, seconds = 300):
     return null;
   }
 }
+
+/** Deletes a private object from Firebase Storage (best-effort; ignores missing files). */
+export async function deleteStorageObject(path: string | null | undefined): Promise<void> {
+  if (!path) return;
+  try {
+    await adminBucket().file(path).delete({ ignoreNotFound: true });
+  } catch {
+    // Best-effort cleanup; never fail user request on orphaned file cleanup
+  }
+}

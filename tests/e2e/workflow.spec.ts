@@ -13,12 +13,17 @@ async function login(page: import("@playwright/test").Page, email: string) {
   await expect(page).toHaveURL(/dashboard/);
 }
 
-test("organizer creates and publishes an event", async ({ page }) => {
+test("organizer creates and publishes an event via wizard", async ({ page }) => {
   await login(page, org!);
   await page.goto("/events/new");
-  await page.getByLabel("Event title").fill("E2E snacks");
-  await page.getByLabel("Dish name").fill("Masala Peanuts");
-  await page.getByLabel("Location").fill("Office Cafeteria");
+  await page.getByLabel("Event name").fill("E2E snacks");
+  await page.getByLabel("Main dish / highlight").fill("Masala Peanuts");
+  await page.getByLabel("Venue").fill("Office Cafeteria");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Save as draft" }).click();
   await expect(page.getByRole("heading", { name: "Masala Peanuts" })).toBeVisible();
   await page.getByRole("button", { name: "Publish and open joining" }).click();
@@ -28,5 +33,7 @@ test("organizer creates and publishes an event", async ({ page }) => {
 test("participant cannot reach organizer pages", async ({ page }) => {
   await login(page, part!);
   await page.goto("/members");
+  await expect(page).toHaveURL(/dashboard/);
+  await page.goto("/reports");
   await expect(page).toHaveURL(/dashboard/);
 });

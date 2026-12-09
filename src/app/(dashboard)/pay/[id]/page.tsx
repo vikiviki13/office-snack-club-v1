@@ -9,6 +9,7 @@ import { PaymentStatusBadge, DemoBadge } from "@/components/shared/badges";
 import { QrPayment } from "@/components/payments/qr-payment";
 import { SubmitPaymentForm } from "@/features/payments/payment-form";
 import { RealtimeRefresh } from "@/components/shared/realtime-refresh";
+import { signedUrl } from "@/lib/storage";
 import { buildUpiUri } from "@/lib/payments/upi";
 import { appUrl } from "@/lib/env";
 import { formatDate, formatMoney, formatTime } from "@/lib/utils/format";
@@ -29,10 +30,12 @@ export default async function PayPage({ params }: { params: Promise<{ id: string
   const open = ["open_for_joining", "collection_closing"].includes(ev.status);
   const canSubmit = mine && open && ["pending", "rejected", "failed"].includes(pay.status);
 
+  const upiId = ev.upi_id_override || settings?.upi_id;
+  const customQrUrl = settings?.qr_image_path ? await signedUrl(settings.qr_image_path, 300) : null;
   let uri: string | null = null;
-  if (settings?.upi_id && mine && ["pending", "rejected", "failed"].includes(pay.status)) {
+  if (upiId && mine && ["pending", "rejected", "failed"].includes(pay.status)) {
     try {
-      uri = buildUpiUri({ payeeVpa: settings.upi_id, payeeName: settings.payee_name || "Office Snack Club", amount: pay.amount, currency: pay.currency, note: `${ev.dish_name} ${pay.reference}`, reference: pay.reference });
+      uri = buildUpiUri({ payeeVpa: upiId, payeeName: settings?.payee_name || "Office Snack Club", amount: pay.amount, currency: pay.currency, note: `${ev.dish_name} ${pay.reference}`, reference: pay.reference });
     } catch { uri = null; }
   }
   const pageUrl = `${appUrl()}/pay/${pay.id}`;
@@ -66,10 +69,16 @@ export default async function PayPage({ params }: { params: Promise<{ id: string
       {pay.status === "rejected" ? <Banner icon={XCircle} tone="danger" title="Payment rejected" body={`${pay.rejection_reason ?? "The organizer couldn’t match this payment."} You can pay again or fix the reference below.`} /> : null}
       {pay.status === "expired" ? <Banner icon={Clock} tone="neutral" title="Payment request expired" body="Collection closed before this was paid. Ask the organizer if they can still accept it." /> : null}
 
-      {mine && uri ? (
-        <Card><CardContent>
-          <QrPayment uri={uri} fileName={pay.reference} />
-          {settings?.instructions ? <p className="mt-4 rounded-lg bg-muted p-3 text-sm">{settings.instructions}</p> : null}
+      {mine && (uri || customQrUrl) ? (
+        <Card><CardContent className="space-y-4">
+          {uri ? <QrPayment uri={uri} fileName={pay.reference} /> : null}
+          {customQrUrl ? (
+            <div className="flex flex-col items-center gap-2">
+              <p className="text-xs font-semibold text-muted-foreground">Organizer QR code</p>
+              <img src={customQrUrl} alt="Organizer UPI QR code" className="size-56 rounded-2xl border border-border bg-white object-contain p-2" />
+            </div>
+          ) : null}
+          {(ev.payment_instructions || settings?.instructions) ? <p className="mt-4 rounded-lg bg-muted p-3 text-sm">{ev.payment_instructions || settings?.instructions}</p> : null}
         </CardContent></Card>
       ) : mine && ["pending", "rejected", "failed"].includes(pay.status) ? (
         <Banner icon={XCircle} tone="warning" title="Payment details not set up" body="The organizer hasn’t added a UPI ID yet. Ask them to open Settings → Payments." />
@@ -85,7 +94,7 @@ export default async function PayPage({ params }: { params: Promise<{ id: string
       {mine ? (
         <div className="flex flex-wrap gap-2">
           <CopyButton value={pageUrl} label="Copy payment page link" />
-          <a className={buttonVariants({ variant: "outline", size: "sm" })} target="_blank" rel="noopener noreferrer" href={waLink(paymentRequestMessage(ev, payer.split(" ")[0], pageUrl, pay.reference))}>Share payment request</a>
+          <a className={buttonVariants({ variant: "outline", size: "sm" })} target="_blank" rel="noopener noreferrer" href={waLink(paymentRequestMessage(ev, payer.split(" ")[0], pay.reference, pageUrl))}>Share payment request</a>
         </div>
       ) : null}
     </div>

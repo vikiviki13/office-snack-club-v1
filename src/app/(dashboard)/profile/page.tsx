@@ -12,7 +12,7 @@ export default async function ProfilePage() {
   return (
     <>
       <PageHeader title="Profile" description={`${active.organizations.name} · ${active.role}`} />
-      <Card><CardContent><ProfileForm name={profile!.full_name} phone={profile!.phone} email={profile!.email} /></CardContent></Card>
+      <Card><CardContent><ProfileForm name={profile!.full_name} phone={profile!.phone} email={profile!.email} employeeId={profile!.employee_id} department={profile!.department} /></CardContent></Card>
       <div className="mt-5"><InstallApp variant="default" /></div>
     </>
   );

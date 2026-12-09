@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, CalendarDays, CreditCard, LayoutDashboard, ShieldCheck, Settings, UserRound, Users, BarChart3 } from "lucide-react";
+import { Bell, CalendarDays, CreditCard, LayoutDashboard, Package, Receipt, ShieldCheck, Settings, UserRound, Users, BarChart3 } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 
 export interface NavItem { href: string; label: string; icon: keyof typeof ICONS; mobile?: boolean }
-const ICONS = { dashboard: LayoutDashboard, events: CalendarDays, payments: CreditCard, members: Users, reports: BarChart3, notifications: Bell, settings: Settings, profile: UserRound, admin: ShieldCheck };
+const ICONS = { dashboard: LayoutDashboard, events: CalendarDays, payments: CreditCard, expenses: Receipt, members: Users, inventory: Package, reports: BarChart3, notifications: Bell, settings: Settings, profile: UserRound, admin: ShieldCheck };
 
 function active(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + "/");

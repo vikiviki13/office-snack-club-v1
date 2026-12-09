@@ -1,5 +1,9 @@
 const DEFAULT_TZ = "Asia/Kolkata";
 
+export function todayInTz(tz = DEFAULT_TZ): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
+}
+
 export function formatMoney(amount: number | string, currency = "INR"): string {
   const n = typeof amount === "string" ? Number(amount) : amount;
   return new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en", {

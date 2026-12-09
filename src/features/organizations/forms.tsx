@@ -33,9 +33,13 @@ export function InviteForm({ canInviteAdmins }: { canInviteAdmins: boolean }) {
         <Field label="Email (optional)" htmlFor="invite-email" error={state.fieldErrors?.email} hint="Lock the link to one email, or leave blank for anyone with the link."><Input id="invite-email" name="email" type="email" placeholder="colleague@company.com" /></Field>
         <Field label="Role" htmlFor="invite-role">
           <Select id="invite-role" name="role" defaultValue="participant">
-            <option value="participant">Participant</option>
-            {canInviteAdmins ? <option value="organizer">Organizer</option> : null}
-            {canInviteAdmins ? <option value="admin">Admin</option> : null}
+            <option value="participant">Employee / Participant</option>
+            {canInviteAdmins ? <option value="organizer">Event Manager</option> : null}
+            {canInviteAdmins ? <option value="finance_manager">Finance Manager</option> : null}
+            {canInviteAdmins ? <option value="payment_verifier">Payment Verifier</option> : null}
+            {canInviteAdmins ? <option value="food_coordinator">Food Coordinator</option> : null}
+            {canInviteAdmins ? <option value="preparation_team">Preparation Team</option> : null}
+            {canInviteAdmins ? <option value="admin">Organization Admin</option> : null}
           </Select>
         </Field>
       </div>

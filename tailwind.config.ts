@@ -26,7 +26,10 @@ const config: Config = {
         sans: ["Inter", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
       },
       borderRadius: { xl: "0.875rem", "2xl": "1.125rem" },
-      boxShadow: { card: "0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.05)" },
+      boxShadow: {
+        card: "0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.05)",
+        elevated: "0 4px 12px rgb(15 23 42 / 0.08), 0 1px 3px rgb(15 23 42 / 0.06)",
+      },
     },
   },
   plugins: [],

@@ -1,17 +1,8 @@
 import { Badge } from "@/components/ui/badge";
+import { STATUS_META } from "@/lib/events/lifecycle";
 import type { EventStatus, PaymentStatus } from "@/types";
 
-export const EVENT_STATUS: Record<EventStatus, { label: string; tone: "neutral" | "success" | "warning" | "danger" | "brand" }> = {
-  draft: { label: "Draft", tone: "neutral" },
-  published: { label: "Published", tone: "brand" },
-  open_for_joining: { label: "Open for joining", tone: "success" },
-  collection_closing: { label: "Collection closing", tone: "warning" },
-  collection_closed: { label: "Collection closed", tone: "neutral" },
-  preparation_started: { label: "Preparing", tone: "warning" },
-  snacks_ready: { label: "Snacks ready", tone: "success" },
-  completed: { label: "Completed", tone: "neutral" },
-  cancelled: { label: "Cancelled", tone: "danger" },
-};
+export const EVENT_STATUS = STATUS_META;
 
 export const PAYMENT_STATUS: Record<PaymentStatus, { label: string; tone: "neutral" | "success" | "warning" | "danger" | "brand" }> = {
   pending: { label: "Pending", tone: "warning" },
@@ -24,13 +15,15 @@ export const PAYMENT_STATUS: Record<PaymentStatus, { label: string; tone: "neutr
 };
 
 export function EventStatusBadge({ status }: { status: EventStatus }) {
-  const s = EVENT_STATUS[status];
+  const s = EVENT_STATUS[status] ?? { label: status.replaceAll("_", " "), tone: "neutral" as const };
   return <Badge tone={s.tone}>{s.label}</Badge>;
 }
+
 export function PaymentStatusBadge({ status }: { status: PaymentStatus }) {
   const s = PAYMENT_STATUS[status];
   return <Badge tone={s.tone}>{s.label}</Badge>;
 }
+
 export function DemoBadge() {
   return <Badge tone="warning" title="Sample data for demonstration. Not a real transaction.">Demo data</Badge>;
 }

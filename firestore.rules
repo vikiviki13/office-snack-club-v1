@@ -11,7 +11,7 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function membershipPath(orgId) { return /databases/$(database)/documents/memberships/$(orgId + '_' + request.auth.uid); }
     function isMember(orgId) { return signedIn() && exists(membershipPath(orgId)); }
-    function isManager(orgId) { return isMember(orgId) && get(membershipPath(orgId)).data.role in ['admin', 'organizer']; }
+    function isManager(orgId) { return isMember(orgId) && get(membershipPath(orgId)).data.role in ['owner', 'admin', 'organizer', 'finance_manager', 'payment_verifier', 'food_coordinator', 'preparation_team']; }
 
     // In-app notifications: each person can listen to their own only.
     match /notifications/{id} {

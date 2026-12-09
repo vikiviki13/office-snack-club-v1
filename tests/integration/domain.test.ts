@@ -306,3 +306,308 @@ describe("demo seed", () => {
     expect((await seedDemo(fake as never, async () => undefined)).events).toBe(0); // idempotent
   });
 });
+
+describe("extended lifecycle, approvals, templates, and last-admin guard", () => {
+  it("enforces approval workflow when requires_approval is enabled", async () => {
+    await member(ORGANIZER, "organizer");
+    const id = await ops.createEvent(ORGANIZER, orgId, row({ requires_approval: true }));
+    await rejects(ops.setEventStatus(ORGANIZER, id, "open_for_joining"), "requires approval");
+    await ops.setEventStatus(ORGANIZER, id, "pending_approval");
+    await rejects(ops.setEventStatus(ORGANIZER, id, "approved"), "not allowed");
+    await ops.setEventStatus(ADMIN, id, "approved");
+    await ops.setEventStatus(ORGANIZER, id, "open_for_joining");
+    const logs = fake.dump("activity_logs").filter((l) => l.event_id === id);
+    expect(logs.some((l) => l.action === "event.status.approved" && l.actor_id === ADMIN)).toBe(true);
+  });
+
+  it("supports free events and waitlist capacity", async () => {
+    const id = await openEvent({ is_free: true, contribution_amount: 0, max_participants: 1, waitlist_enabled: true });
+    const first = await ops.joinEvent(ARUN, id);
+    expect(first.waitlisted).toBe(false);
+    expect(fake.dump("payments").find((p) => p.id === first.paymentId)!.status).toBe("paid");
+    const second = await ops.joinEvent(DEV, id);
+    expect(second.waitlisted).toBe(true);
+  });
+
+  it("prevents removing or demoting the last admin", async () => {
+    await member(ORGANIZER, "organizer");
+    await rejects(ops.removeMember(ORGANIZER, orgId, ADMIN), "not allowed");
+    await rejects(ops.changeMemberRole(ADMIN, orgId, ADMIN, "participant"), "cannot change your own role");
+  });
+
+  it("creates and deletes event templates", async () => {
+    const id = await openEvent();
+    const tplId = await ops.createEventTemplate(ADMIN, orgId, id, "Friday Bajji");
+    expect(fake.dump("event_templates")).toHaveLength(1);
+    await ops.deleteEventTemplate(ADMIN, orgId, tplId);
+    expect(fake.dump("event_templates")).toHaveLength(0);
+  });
+});
+
+describe("participant registration, waitlist, attendance, and distribution", () => {
+  it("auto-promotes waitlisted participant when a joined participant cancels", async () => {
+    const id = await openEvent({ max_participants: 1, waitlist_enabled: true, waitlist_auto_promote: true });
+    await ops.joinEvent(ARUN, id, { dietary_preference: "vegetarian", allergies: "Peanuts" });
+    await ops.joinEvent(DEV, id, { dietary_preference: "vegan" });
+
+    const devPart = fake.dump("participants").find((p) => p.id === `${id}_${DEV}`)!;
+    expect(devPart.status).toBe("waitlisted");
+    expect(devPart.waitlist_position).toBe(1);
+
+    await ops.leaveEvent(ARUN, id);
+    const promoted = fake.dump("participants").find((p) => p.id === `${id}_${DEV}`)!;
+    expect(promoted.status).toBe("joined");
+    expect(promoted.waitlist_position).toBeNull();
+    expect(fake.dump("notifications").some((n) => n.type === "waitlist_promoted" && n.user_id === DEV)).toBe(true);
+  });
+
+  it("enforces registration approval when configured and allows manager on-behalf registration", async () => {
+    const id = await openEvent({ registration_requires_approval: true });
+    const selfReg = await ops.joinEvent(ARUN, id);
+    expect(selfReg.pendingApproval).toBe(true);
+    await ops.approveParticipant(ADMIN, `${id}_${ARUN}`);
+    expect(fake.dump("participants").find((p) => p.id === `${id}_${ARUN}`)!.status).toBe("joined");
+
+    const mgrReg = await ops.joinEvent(DEV, id, { byManager: ADMIN });
+    expect(mgrReg.pendingApproval).toBe(false);
+    expect(fake.dump("participants").find((p) => p.id === `${id}_${DEV}`)!.status).toBe("joined");
+  });
+
+  it("prevents duplicate check-ins unless corrected and tracks distribution", async () => {
+    const id = await openEvent();
+    const { paymentId } = await ops.joinEvent(ARUN, id);
+    const ref = fake.dump("payments").find((p) => p.id === paymentId)!.reference as string;
+
+    await ops.checkInByCode(ADMIN, id, ref);
+    await rejects(ops.markAttendance(ADMIN, `${id}_${ARUN}`, "checked_in"), "already checked in");
+    await ops.markAttendance(ADMIN, `${id}_${ARUN}`, "absent", { correction: true, note: "Marked by mistake" });
+    expect(fake.dump("participants").find((p) => p.id === `${id}_${ARUN}`)!.attendance_history).toHaveLength(2);
+
+    await ops.markDistribution(ADMIN, `${id}_${ARUN}`, "distributed");
+    expect(fake.dump("participants").find((p) => p.id === `${id}_${ARUN}`)!.distribution_status).toBe("distributed");
+  });
+});
+
+describe("org-level UTR protection, submission history, and independent refund workflow", () => {
+  it("blocks duplicate UTR across events in the same organization and preserves submission history", async () => {
+    const ev1 = await openEvent();
+    const ev2 = await openEvent();
+    const p1 = (await ops.joinEvent(ARUN, ev1)).paymentId;
+    const p2 = (await ops.joinEvent(DEV, ev2)).paymentId;
+
+    await ops.submitPayment(ARUN, p1, "402188773311", null);
+    const dup = await ops.submitPayment(DEV, p2, "402188773311", null);
+    expect(dup.ok).toBe(false);
+    expect(dup.error).toContain("organization");
+
+    await ops.rejectPayment(ADMIN, p1, "Screenshot unclear", true);
+    expect(fake.dump("notifications").some((n) => n.type === "payment_resubmission_requested" && n.user_id === ARUN)).toBe(true);
+    await ops.submitPayment(ARUN, p1, "998877665544", null);
+    const payDoc = fake.dump("payments").find((p) => p.id === p1)!;
+    expect((payDoc.submission_history as unknown[]).length).toBe(3);
+  });
+
+  it("enforces independent refund request, approval, processing, and completion", async () => {
+    const ev = await openEvent();
+    const p1 = (await ops.joinEvent(ARUN, ev)).paymentId;
+    await ops.submitPayment(ARUN, p1, "112233445566", null);
+    await ops.verifyPayment(ADMIN, p1);
+
+    await member(ORGANIZER, "organizer");
+    const refundId = await ops.requestRefund(ORGANIZER, p1, 30, "Event overcharged");
+    expect(fake.dump("payments").find((p) => p.id === p1)!.status).toBe("paid"); // not refunded until completed
+    await rejects(ops.approveRefund(ORGANIZER, refundId), "not allowed"); // admin approval required
+    await ops.approveRefund(ADMIN, refundId);
+    await rejects(ops.processRefund(ORGANIZER, refundId), "not allowed");
+    await ops.processRefund(ADMIN, refundId);
+    await ops.completeRefund(ADMIN, refundId, "REFUND-UTR-001");
+
+    expect(fake.dump("payments").find((p) => p.id === p1)!.status).toBe("refunded");
+    expect(fake.dump("refunds").find((r) => r.id === refundId)!.status).toBe("completed");
+    expect(fake.dump("notifications").some((n) => n.type === "refund_completed" && n.user_id === ARUN)).toBe(true);
+  });
+});
+
+describe("food inventory, recipe scaling, purchasing, and readiness gate", () => {
+  it("scales recipe ingredients against inventory and blocks snacks_ready until mandatory checklists are done", async () => {
+    const ingId = await ops.upsertIngredient(ADMIN, orgId, {
+      name: "Gram flour",
+      category: "Dry goods",
+      unit: "g",
+      available_qty: 2000,
+      min_stock_level: 500,
+      estimated_unit_price: 0.1,
+      supplier: "Metro",
+    });
+
+    const recipeId = await ops.createRecipe(ADMIN, orgId, {
+      name: "Onion Bajji",
+      category: "snacks",
+      servings: 10,
+      prep_time_minutes: 30,
+      ingredients: [{ ingredient_id: ingId, name: "Gram flour", quantity: 0.5, unit: "kg" }],
+    });
+
+    const ev = await openEvent();
+    await ops.applyRecipeToEvent(ADMIN, ev, recipeId, 100);
+    const items = fake.dump("purchase_items").filter((i) => i.event_id === ev);
+    expect(items).toHaveLength(1);
+    expect(items[0].calculated_qty).toBe(5);
+    expect(items[0].available_qty).toBe(2);
+    expect(items[0].shortage_qty).toBe(3);
+    expect(items[0].status).toBe("planned");
+
+    await ops.updatePurchaseItem(ADMIN, ev, items[0].id, { status: "purchased", actual_cost: 320 });
+    expect(fake.dump("purchase_items").find((i) => i.id === items[0].id)!.status).toBe("purchased");
+
+    await ops.setEventStatus(ADMIN, ev, "collection_closed");
+    await ops.setPrepStage(ADMIN, ev, "preparation_started");
+    await ops.seedDefaultChecklists(ADMIN, ev);
+
+    await rejects(ops.setPrepStage(ADMIN, ev, "snacks_ready"), "mandatory checklist");
+    for (const c of fake.dump("prep_checklists").filter((x) => x.event_id === ev && x.mandatory)) {
+      await ops.toggleChecklistItem(ADMIN, c.id, true);
+    }
+    await expect(ops.setPrepStage(ADMIN, ev, "snacks_ready")).resolves.toBeUndefined();
+  });
+});
+
+describe("expense management, controlled editing, approval, and reimbursements", () => {
+  it("enforces controlled editing, separate approval/reimbursement, and partial/full payouts", async () => {
+    await member(ORGANIZER, "organizer");
+    const ev = await openEvent();
+    const expId = await ops.createExpenseRecord(ORGANIZER, orgId, {
+      event_id: ev,
+      category: "ingredients",
+      description: "Onions and oil",
+      amount: 300,
+      purchase_date: "2026-12-09",
+      payment_method: "upi",
+      paid_by: ORGANIZER,
+      asDraft: true,
+    });
+
+    await ops.editExpenseRecord(ORGANIZER, orgId, expId, {
+      category: "ingredients",
+      description: "Onions, oil, and spices",
+      amount: 350,
+      purchase_date: "2026-12-09",
+      payment_method: "upi",
+      paid_by: ORGANIZER,
+    });
+    await ops.submitExpenseForApproval(ORGANIZER, orgId, expId);
+    await rejects(ops.approveExpense(ORGANIZER, orgId, expId), "not allowed");
+    await ops.approveExpense(ADMIN, orgId, expId);
+
+    const approved = fake.dump("expenses").find((x) => x.id === expId)!;
+    expect(approved.approval_status).toBe("approved");
+    expect(approved.payment_status).toBe("unpaid"); // approval never implies paid
+
+    await rejects(
+      ops.editExpenseRecord(ORGANIZER, orgId, expId, {
+        category: "ingredients",
+        description: "Tamper",
+        amount: 999,
+        purchase_date: "2026-12-09",
+        payment_method: "upi",
+        paid_by: ORGANIZER,
+      }),
+      "only organization admins",
+    );
+
+    await ops.recordReimbursement(ADMIN, orgId, expId, 200, "PAYOUT-1", "2026-12-09");
+    expect(fake.dump("expenses").find((x) => x.id === expId)!.payment_status).toBe("partially_reimbursed");
+
+    await ops.recordReimbursement(ADMIN, orgId, expId, 150, "PAYOUT-2", "2026-12-09");
+    const settled = fake.dump("expenses").find((x) => x.id === expId)!;
+    expect(settled.payment_status).toBe("paid");
+    expect(settled.approval_status).toBe("paid");
+    await rejects(
+      ops.editExpenseRecord(ADMIN, orgId, expId, {
+        category: "ingredients",
+        description: "Edit settled",
+        amount: 400,
+        purchase_date: "2026-12-09",
+        payment_method: "upi",
+        paid_by: ORGANIZER,
+      }),
+      "settled expenses cannot be edited",
+    );
+  });
+});
+
+describe("event financial settlement and closure", () => {
+  it("preserves versioned settlement history, enforces closure blockers, and locks after closure", async () => {
+    await member(ORGANIZER, "organizer");
+    const ev = await openEvent();
+    const p1 = (await ops.joinEvent(ARUN, ev)).paymentId;
+    await ops.submitPayment(ARUN, p1, "776655443322", null);
+
+    await rejects(ops.saveSettlementReview(ORGANIZER, ev, { status: "in_progress", notes: "Unauthorized" }), "not allowed");
+    const v1 = await ops.saveSettlementReview(ADMIN, ev, { status: "in_progress", notes: "Waiting on verification" });
+    expect(v1.version).toBe(1);
+
+    await rejects(ops.finalizeAndCloseSettlement(ADMIN, ev, {}), "awaiting verification");
+    await ops.verifyPayment(ADMIN, p1);
+
+    const expId = await ops.createExpenseRecord(ORGANIZER, orgId, {
+      event_id: ev,
+      category: "ingredients",
+      description: "Flour",
+      amount: 20,
+      purchase_date: "2026-12-09",
+      payment_method: "cash",
+      paid_by: ORGANIZER,
+    });
+    await ops.approveExpense(ADMIN, orgId, expId);
+
+    // Unpaid approved obligation requires documented exception
+    await rejects(ops.finalizeAndCloseSettlement(ADMIN, ev, {}), "exception reason");
+    await rejects(ops.finalizeAndCloseSettlement(ORGANIZER, ev, { exception_reason: "Will settle next week" }), "not allowed");
+
+    const closed = await ops.finalizeAndCloseSettlement(ADMIN, ev, {
+      notes: "Reconciled with cash box",
+      exception_reason: "Organizer reimbursement scheduled for Friday",
+    });
+    expect(closed.version).toBe(2);
+    expect(closed.status).toBe("closed");
+    expect(fake.dump("event_settlements")).toHaveLength(2);
+
+    await rejects(ops.saveSettlementReview(ADMIN, ev, { status: "in_progress" }), "already closed");
+  });
+});
+
+describe("roles, configurable approval hierarchy, org settings, and invite resend", () => {
+  it("enforces configurable approval hierarchy and prevents privilege escalation", async () => {
+    await member(ORGANIZER, "organizer");
+    await rejects(ops.changeMemberRole(ORGANIZER, orgId, ORGANIZER, "admin"), "cannot change your own role");
+    await rejects(ops.changeMemberRole(ADMIN, orgId, ORGANIZER, "owner"), "only organization owners");
+
+    await ops.updateOrganizationSettings(ADMIN, orgId, {
+      name: "Acme Updated",
+      timezone: "UTC",
+      default_currency: "USD",
+      date_format: "YYYY-MM-DD",
+      approval_hierarchy: {
+        event_approval_roles: ["owner", "admin", "organizer"],
+        expense_approval_roles: ["owner", "admin", "finance_manager"],
+        refund_approval_roles: ["owner", "admin", "finance_manager"],
+        settlement_approval_roles: ["owner", "admin", "finance_manager"],
+      },
+    });
+
+    const ev = await ops.createEvent(ORGANIZER, orgId, row({ requires_approval: true }));
+    await ops.setEventStatus(ORGANIZER, ev, "pending_approval");
+    await expect(ops.setEventStatus(ORGANIZER, ev, "approved")).resolves.toBeUndefined();
+  });
+
+  it("resends pending invitations with a fresh token", async () => {
+    const t1 = await ops.createInvitation(ADMIN, orgId, "olga@x.test", "finance_manager");
+    const invId = fake.dump("invitations")[0].id;
+    const t2 = await ops.resendInvitation(ADMIN, orgId, invId);
+    expect(t2).not.toBe(t1);
+    await rejects(ops.acceptInvitation(ORGANIZER, t1), "invalid");
+    await expect(ops.acceptInvitation(ORGANIZER, t2)).resolves.toBe(orgId);
+    expect(await ops.getRole(orgId, ORGANIZER)).toBe("finance_manager");
+  });
+});

@@ -1,14 +1,28 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AlertTriangle, Clock, Package } from "lucide-react";
 import { requireOrgContext } from "@/lib/auth";
 import { PageHeader, Stat, EmptyState } from "@/components/shared/common";
 import { EventStatusBadge, PaymentStatusBadge, DemoBadge } from "@/components/shared/badges";
 import { BarCard, LineCard } from "@/components/shared/charts";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { buttonVariants } from "@/components/ui/button";
-import { countMembers, listEvents, listMonthlyExpenses, listMyPayments, listRecentActivity, listRecentPayments, loadOrgStats } from "@/lib/db/queries";
-import { formatDate, formatMoney, formatTime, timeAgo } from "@/lib/utils/format";
-import type { SnackEvent } from "@/types";
+import {
+  listEvents,
+  listIngredients,
+  listMonthlyExpenses,
+  listMyPayments,
+  listOrgExpenses,
+  listRecentActivity,
+  listRecentPayments,
+  loadOrgStats,
+} from "@/lib/db/queries";
+import { C, listWhere } from "@/lib/db/core";
+import { summarizeExpenseBudget } from "@/lib/stats";
+import { formatDate, formatMoney, formatTime, timeAgo, todayInTz } from "@/lib/utils/format";
+import type { PrepTask, SnackEvent } from "@/types";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -20,18 +34,41 @@ export default async function DashboardPage() {
 async function ManagerDashboard() {
   const { active, profile } = await requireOrgContext();
   const tz = active.organizations.timezone;
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
-  const [stats, memberCount, recent, activity, exps] = await Promise.all([
-    loadOrgStats(active.org_id, 12), countMembers(active.org_id), listRecentPayments(active.org_id, 6), listRecentActivity(active.org_id, 8), listMonthlyExpenses(active.org_id),
+  const today = todayInTz(tz);
+
+  const [stats, allEvents, recent, activity, exps, orgExpenses, ingredients, allTasks] = await Promise.all([
+    loadOrgStats(active.org_id, 12),
+    listEvents(active.org_id, true, "all", today),
+    listRecentPayments(active.org_id, 6),
+    listRecentActivity(active.org_id, 8),
+    listMonthlyExpenses(active.org_id),
+    listOrgExpenses(active.org_id),
+    listIngredients(active.org_id),
+    listWhere<PrepTask & { org_id?: string }>(C.prepTasks, ["org_id", active.org_id]),
   ]);
 
-  const live = stats.filter((s) => !["cancelled"].includes(s.event.status));
-  const todays = live.filter((s) => s.event.event_date === today);
-  const upcoming = live.filter((s) => s.event.event_date > today);
+  const live = stats.filter((s) => s.event.status !== "cancelled");
+  const upcoming = allEvents.filter((e) => e.event_date >= today && !["cancelled", "completed", "closed"].includes(e.status));
+  const awaitingApproval = allEvents.filter((e) => e.status === "pending_approval");
+  const pendingVerificationEvents = stats.filter((s) => s.awaiting > 0);
+  const upcomingDeadlines = upcoming.filter((e) => {
+    const ms = new Date(e.collection_deadline).getTime() - Date.now();
+    return e.status === "open_for_joining" && ms > 0 && ms <= 48 * 3600_000;
+  });
+
   const totalParticipants = live.reduce((s, r) => s + r.joined, 0);
-  const confirmed = live.reduce((s, r) => s + r.paid, 0);
-  const pending = live.reduce((s, r) => s + Math.max(0, r.joined - r.paid), 0);
-  const collection = live.reduce((s, r) => s + r.collected, 0);
+  const pendingPayments = live.reduce((s, r) => s + Math.max(0, r.joined - r.paid), 0);
+  const currencies = [...new Set(live.map((s) => s.event.currency))];
+  const primaryCurrency = currencies.length === 1 ? currencies[0] : "INR";
+  const verifiedCollection = live.filter((s) => s.event.currency === primaryCurrency).reduce((s, r) => s + r.collected, 0);
+  const totalEstBudget = allEvents.reduce((s, e) => s + Number(e.estimated_budget ?? 0), 0);
+  const budgetSummary = summarizeExpenseBudget(totalEstBudget, orgExpenses);
+
+  const pendingTasks = allTasks.filter((t) => !t.is_done && t.status !== "completed");
+  const overdueTasks = pendingTasks.filter((t) => t.due_date && t.due_date < today);
+  const lowIngredients = ingredients.filter((i) => i.available_qty <= i.min_stock_level);
+  const attentionCount = awaitingApproval.length + pendingVerificationEvents.length + overdueTasks.length + lowIngredients.length;
+
   const chron = [...live].reverse();
   const shortName = (e: SnackEvent) => `${e.dish_name.slice(0, 10)} ${e.event_date.slice(5)}`;
   const monthly = new Map<string, number>();
@@ -40,44 +77,174 @@ async function ManagerDashboard() {
   const anyDemo = live.some((s) => s.event.is_demo);
 
   return (
-    <>
-      <PageHeader title={`Hello, ${profile?.full_name.split(" ")[0] || "there"}`} description="Here’s how snack club is doing." actions={<Link href="/events/new" className={buttonVariants()}>New event</Link>} />
-      {anyDemo ? <p className="mb-4 rounded-xl bg-warning-soft px-3 py-2 text-sm font-medium">You’re looking at demo data. Payments marked “Demo data” are samples, not real transactions.</p> : null}
-
-      <section aria-label="Key numbers" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Today’s events" value={todays.length} />
-        <Stat label="Upcoming" value={upcoming.length} />
-        <Stat label="Members" value={memberCount} />
-        <Stat label="Total participants" value={totalParticipants} />
-        <Stat label="Confirmed payments" value={confirmed} tone="success" />
-        <Stat label="Pending payments" value={pending} tone="warning" />
-        <Stat label="Total collection" value={formatMoney(collection)} hint="Verified payments only" />
-        <Stat label="Avg payment success" value={`${live.length ? Math.round(live.reduce((s, r) => s + r.rate, 0) / live.length) : 0}%`} />
-      </section>
-
-      {todays.length ? (
-        <section className="mt-6" aria-label="Today">
-          <h2 className="mb-2 text-lg font-bold">Today</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {todays.map((s) => (
-              <Link key={s.event.id} href={`/events/${s.event.id}`}><Card className="p-4 hover:border-primary">
-                <div className="flex items-start justify-between gap-2"><p className="text-lg font-bold">{s.event.dish_name}</p><EventStatusBadge status={s.event.status} /></div>
-                <p className="text-sm text-muted-foreground">Serving {formatTime(s.event.serving_time, tz)} · {s.event.location}</p>
-                <p className="mt-2 text-sm"><strong>{s.joined}</strong> joined · <strong className="text-success">{s.paid}</strong> paid · {formatMoney(s.collected)}</p>
-              </Card></Link>
-            ))}
-          </div>
-        </section>
+    <div className="space-y-6">
+      <PageHeader
+        title={`Hello, ${profile?.full_name.split(" ")[0] || "there"}`}
+        description="Operational & financial overview for your snack club."
+        actions={<Link href="/events/new" className={buttonVariants()}>New event</Link>}
+      />
+      {anyDemo ? (
+        <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm font-medium">
+          You’re looking at demo data. Payments marked “Demo data” are samples, not real transactions.
+        </p>
       ) : null}
 
-      <section aria-label="Charts" className="mt-6 grid gap-4 md:grid-cols-2">
+      <section aria-label="Key metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Total events" value={allEvents.length} />
+        <Stat label="Upcoming events" value={upcoming.length} />
+        <Stat label="Active participants" value={totalParticipants} />
+        <Stat label="Pending payments" value={pendingPayments} tone={pendingPayments ? "warning" : undefined} />
+        <Stat
+          label="Verified collections"
+          value={formatMoney(verifiedCollection, primaryCurrency)}
+          tone="success"
+          hint={currencies.length > 1 ? `${primaryCurrency} only; see Reports` : "Verified payments only"}
+        />
+        <Stat label="Total event expenses" value={formatMoney(budgetSummary.approvedExpenses, primaryCurrency)} hint={`${budgetSummary.budgetUtilizationPct}% budget utilized`} />
+        <Stat label="Pending tasks" value={pendingTasks.length} hint={overdueTasks.length ? `${overdueTasks.length} overdue` : undefined} tone={overdueTasks.length ? "danger" : undefined} />
+        <Stat label="Requiring attention" value={attentionCount} tone={attentionCount ? "warning" : "success"} hint="Approvals, verifications, shortages" />
+      </section>
+
+      <section aria-label="Operational queues" className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle>Pending payment verification</CardTitle>
+            <Link href="/payments" className="text-xs font-semibold text-primary hover:underline">Open dashboard</Link>
+          </CardHeader>
+          <CardContent>
+            {pendingVerificationEvents.length === 0 ? (
+              <p className="text-sm text-muted-foreground">All submitted payments are verified.</p>
+            ) : (
+              <ul className="divide-y divide-border text-sm">
+                {pendingVerificationEvents.map((s) => (
+                  <li key={s.event.id} className="flex items-center justify-between gap-2 py-2.5">
+                    <Link href={`/events/${s.event.id}/payments`} className="font-semibold hover:text-primary">{s.event.dish_name}</Link>
+                    <Badge tone="warning">{s.awaiting} awaiting</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle>Events awaiting approval & deadlines</CardTitle>
+            <Link href="/events?tab=pending_approval" className="text-xs font-semibold text-primary hover:underline">View queue</Link>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {awaitingApproval.length === 0 && upcomingDeadlines.length === 0 ? (
+              <p className="text-muted-foreground">No pending approvals or imminent deadlines.</p>
+            ) : (
+              <>
+                {awaitingApproval.map((e) => (
+                  <Link key={e.id} href={`/events/${e.id}`} className="flex items-center justify-between gap-2 rounded-xl border border-border p-2.5 hover:border-primary">
+                    <span className="font-semibold">{e.dish_name}</span>
+                    <Badge tone="warning">Needs approval</Badge>
+                  </Link>
+                ))}
+                {upcomingDeadlines.map((e) => (
+                  <Link key={e.id} href={`/events/${e.id}`} className="flex items-center justify-between gap-2 rounded-xl border border-border p-2.5 hover:border-primary">
+                    <span className="flex items-center gap-1.5 font-semibold"><Clock className="size-3.5 text-warning" /> {e.dish_name}</span>
+                    <span className="text-xs text-muted-foreground">Closes {formatTime(e.collection_deadline, tz)}</span>
+                  </Link>
+                ))}
+              </>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle>Ingredient shortages & overdue tasks</CardTitle>
+            <Link href="/inventory" className="text-xs font-semibold text-primary hover:underline">Inventory</Link>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {lowIngredients.length === 0 && overdueTasks.length === 0 ? (
+              <p className="text-muted-foreground">Inventory levels and prep tasks are on track.</p>
+            ) : (
+              <>
+                {lowIngredients.slice(0, 4).map((ing) => (
+                  <div key={ing.id} className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 font-medium"><Package className="size-3.5 text-warning" /> {ing.name}</span>
+                    <Badge tone="danger">{ing.available_qty} {ing.unit} left</Badge>
+                  </div>
+                ))}
+                {overdueTasks.slice(0, 4).map((t) => (
+                  <Link key={t.id} href={`/events/${t.event_id}/preparation`} className="flex items-center justify-between gap-2 text-danger hover:underline">
+                    <span className="flex items-center gap-1.5"><AlertTriangle className="size-3.5" /> {t.title}</span>
+                    <span className="text-xs">Due {t.due_date}</span>
+                  </Link>
+                ))}
+              </>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader><CardTitle>Upcoming events</CardTitle></CardHeader>
+          <CardContent>
+            {upcoming.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No upcoming events scheduled.</p>
+            ) : (
+              <ul className="divide-y divide-border text-sm">
+                {upcoming.slice(0, 4).map((e) => (
+                  <li key={e.id} className="flex items-center justify-between gap-2 py-2.5">
+                    <Link href={`/events/${e.id}`} className="min-w-0 truncate font-semibold hover:text-primary">
+                      {e.dish_name} <span className="font-normal text-muted-foreground">· {formatDate(e.event_date, tz)}</span>
+                    </Link>
+                    <EventStatusBadge status={e.status} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </section>
+
+      <section aria-label="Financial trends" className="grid gap-4 md:grid-cols-2">
+        <BarCard title="Collection trends by event" prefix={primaryCurrency === "INR" ? "₹" : `${primaryCurrency} `} data={chron.map((s) => ({ name: shortName(s.event), value: s.collected }))} />
+        <BarCard title="Monthly expense trends" prefix={primaryCurrency === "INR" ? "₹" : `${primaryCurrency} `} data={monthData} empty="Record expenses to see this chart" />
         <BarCard title="Participation by event" data={chron.map((s) => ({ name: shortName(s.event), value: s.joined }))} />
-        <BarCard title="Collection by event" prefix="₹" data={chron.map((s) => ({ name: shortName(s.event), value: s.collected }))} />
-        <BarCard title="Monthly snack expenses" prefix="₹" data={monthData} empty="Record expenses to see this chart" />
         <LineCard title="Payment success rate" suffix="%" data={chron.map((s) => ({ name: shortName(s.event), value: s.rate }))} />
       </section>
 
-      <section className="mt-6 grid gap-4 lg:grid-cols-2">
+      <section aria-label="Event-wise financial summary">
+        <h2 className="mb-3 text-lg font-bold">Event-wise financial summary</h2>
+        {live.length === 0 ? (
+          <EmptyState title="No events yet" body="Create your first snack event to see performance here." href="/events/new" cta="Create event" />
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Event</TableHead>
+                <TableHead>Joined</TableHead>
+                <TableHead>Paid</TableHead>
+                <TableHead>Collected</TableHead>
+                <TableHead>Expenses</TableHead>
+                <TableHead>Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {live.slice(0, 8).map((s) => (
+                <TableRow key={s.event.id}>
+                  <TableCell>
+                    <Link href={`/events/${s.event.id}/settlement`} className="font-semibold hover:text-primary">{s.event.dish_name}</Link>
+                    <p className="text-xs text-muted-foreground">{formatDate(s.event.event_date, tz)}</p>
+                  </TableCell>
+                  <TableCell>{s.joined}</TableCell>
+                  <TableCell>{s.paid} ({s.rate}%)</TableCell>
+                  <TableCell className="font-semibold text-success">{formatMoney(s.collected, s.event.currency)}</TableCell>
+                  <TableCell>{formatMoney(s.expenses, s.event.currency)}</TableCell>
+                  <TableCell><EventStatusBadge status={s.event.status} /></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </section>
+
+      <section className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader><CardTitle>Recent transactions</CardTitle></CardHeader>
           <CardContent>
@@ -99,28 +266,17 @@ async function ManagerDashboard() {
             {activity.length === 0 ? <p className="text-sm text-muted-foreground">Nothing yet.</p> : (
               <ul className="space-y-2 text-sm">
                 {activity.map((a, i) => (
-                  <li key={i} className="flex justify-between gap-3"><span className="min-w-0 truncate">{a.actor ? `${a.actor}: ` : ""}{a.action.replace(/^event\.status\./, "event → ").replaceAll(".", " ").replaceAll("_", " ")}</span><span className="shrink-0 text-muted-foreground">{timeAgo(a.created_at)}</span></li>
+                  <li key={i} className="flex justify-between gap-3">
+                    <span className="min-w-0 truncate">{a.actor ? `${a.actor}: ` : ""}{a.action.replace(/^event\.status\./, "event → ").replaceAll(".", " ").replaceAll("_", " ")}</span>
+                    <span className="shrink-0 text-muted-foreground">{timeAgo(a.created_at)}</span>
+                  </li>
                 ))}
               </ul>
             )}
           </CardContent>
         </Card>
       </section>
-
-      <section className="mt-6">
-        <h2 className="mb-2 text-lg font-bold">Event performance</h2>
-        {live.length === 0 ? <EmptyState title="No events yet" body="Create your first snack event to see performance here." href="/events/new" cta="Create event" /> : (
-          <Card className="divide-y divide-border">
-            {live.slice(0, 6).map((s) => (
-              <Link key={s.event.id} href={`/events/${s.event.id}`} className="flex items-center justify-between gap-3 p-3 text-sm hover:bg-muted">
-                <span className="min-w-0 truncate font-semibold">{s.event.dish_name} <span className="font-normal text-muted-foreground">· {formatDate(s.event.event_date, tz)}</span></span>
-                <span className="shrink-0 text-muted-foreground">{s.paid}/{s.joined} paid · {s.rate}%</span>
-              </Link>
-            ))}
-          </Card>
-        )}
-      </section>
-    </>
+    </div>
   );
 }
 
@@ -138,11 +294,15 @@ async function ParticipantDashboard() {
           {list.map((e) => {
             const p = payByEvent.get(e.id);
             return (
-              <li key={e.id}><Link href={`/events/${e.id}`}><Card className="p-4 hover:border-primary">
-                <div className="flex items-start justify-between gap-2"><p className="text-xl font-bold">{e.dish_name}</p><EventStatusBadge status={e.status} /></div>
-                <p className="text-sm text-muted-foreground">{formatDate(e.event_date, tz)} · serving {formatTime(e.serving_time, tz)} · {e.location}</p>
-                <div className="mt-3 flex items-center justify-between"><span className="font-heading text-xl font-extrabold">{formatMoney(e.contribution_amount, e.currency)}</span>{p ? <PaymentStatusBadge status={p.status} /> : <span className="text-sm font-semibold text-primary">View and join</span>}</div>
-              </Card></Link></li>
+              <li key={e.id}>
+                <Link href={`/events/${e.id}`}>
+                  <Card className="p-4 hover:border-primary">
+                    <div className="flex items-start justify-between gap-2"><p className="text-xl font-bold">{e.dish_name}</p><EventStatusBadge status={e.status} /></div>
+                    <p className="text-sm text-muted-foreground">{formatDate(e.event_date, tz)} · serving {formatTime(e.serving_time, tz)} · {e.location}</p>
+                    <div className="mt-3 flex items-center justify-between"><span className="font-heading text-xl font-extrabold">{e.is_free || Number(e.contribution_amount) === 0 ? "Free" : formatMoney(e.contribution_amount, e.currency)}</span>{p ? <PaymentStatusBadge status={p.status} /> : <span className="text-sm font-semibold text-primary">View and join</span>}</div>
+                  </Card>
+                </Link>
+              </li>
             );
           })}
         </ul>

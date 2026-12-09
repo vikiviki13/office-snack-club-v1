@@ -123,7 +123,19 @@ export function ForgotForm() {
   );
 }
 
-export function ProfileForm({ name, phone, email }: { name: string; phone: string | null; email: string }) {
+export function ProfileForm({
+  name,
+  phone,
+  email,
+  employeeId,
+  department,
+}: {
+  name: string;
+  phone: string | null;
+  email: string;
+  employeeId?: string | null;
+  department?: string | null;
+}) {
   const [state, action] = useActionState(updateProfileAction, {} as ActionState);
   return (
     <form action={action} className="flex max-w-md flex-col gap-4" noValidate>
@@ -131,6 +143,8 @@ export function ProfileForm({ name, phone, email }: { name: string; phone: strin
       <Field label="Email" htmlFor="email" hint="Your sign-in email can’t be changed here."><Input id="email" value={email} readOnly disabled /></Field>
       <Field label="Full name" htmlFor="full_name" error={state.fieldErrors?.full_name}><Input id="full_name" name="full_name" defaultValue={name} required /></Field>
       <Field label="Mobile number" htmlFor="phone" error={state.fieldErrors?.phone}><Input id="phone" name="phone" type="tel" defaultValue={phone ?? ""} placeholder="+919876543210" /></Field>
+      <Field label="Employee ID (optional)" htmlFor="employee_id" error={state.fieldErrors?.employee_id}><Input id="employee_id" name="employee_id" defaultValue={employeeId ?? ""} placeholder="EMP-1042" /></Field>
+      <Field label="Department (optional)" htmlFor="department" error={state.fieldErrors?.department}><Input id="department" name="department" defaultValue={department ?? ""} placeholder="Engineering" /></Field>
       <div><SubmitButton pendingText="Saving…">Save changes</SubmitButton></div>
     </form>
   );

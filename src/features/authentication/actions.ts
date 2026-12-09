@@ -24,7 +24,12 @@ export async function updateProfileAction(_prev: ActionState, formData: FormData
     for (const i of parsed.error.issues) fe[String(i.path[0])] ??= i.message;
     return { fieldErrors: fe };
   }
-  await db().collection(C.users).doc(user.id).update({ full_name: parsed.data.full_name, phone: parsed.data.phone ?? null });
+  await db().collection(C.users).doc(user.id).update({
+    full_name: parsed.data.full_name,
+    phone: parsed.data.phone ?? null,
+    employee_id: parsed.data.employee_id ?? null,
+    department: parsed.data.department ?? null,
+  });
   revalidatePath("/", "layout");
   return { ok: true, message: "Profile saved." };
 }
